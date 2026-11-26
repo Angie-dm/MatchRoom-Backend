@@ -255,11 +255,11 @@ async function seedUser(
   });
   const profile = existingProfile ?? profileRepository.create({ userId: user.id });
 
-  profileRepository.merge(profile, {
-    ...definition.profile,
-    cityId: city.id,
-    photoAssetId: photo.id,
-  });
+  profileRepository.merge(
+    profile,
+    definition.profile,
+    { cityId: city.id, photoAssetId: photo.id },
+  );
   await profileRepository.save(profile);
 
   const lifestyleRepository = AppDataSource.getRepository(LifestyleProfile);

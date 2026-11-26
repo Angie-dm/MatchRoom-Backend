@@ -1,9 +1,10 @@
 import { AppDataSource } from '../data-source.js';
 import { seedAmenities } from './amenities.seed.js';
 import { loadCities, seedCities } from './cities.seed.js';
+import { seedDemo } from './demo.seed.js';
 import { loadZones, seedZones } from './zones.seed.js';
 
-type SeedTarget = 'cities' | 'zones' | 'amenities' | 'all';
+type SeedTarget = 'cities' | 'zones' | 'amenities' | 'demo' | 'all';
 
 function resolveTarget(args: readonly string[]): SeedTarget {
   const targets = args.filter((arg) => !arg.startsWith('-'));
@@ -17,12 +18,13 @@ function resolveTarget(args: readonly string[]): SeedTarget {
     (targets[0] === 'cities' ||
       targets[0] === 'zones' ||
       targets[0] === 'amenities' ||
+      targets[0] === 'demo' ||
       targets[0] === 'all')
   ) {
     return targets[0];
   }
 
-  console.error('Uso: npm run seed -- [cities|zones|amenities|all]');
+  console.error('Uso: npm run seed -- [cities|zones|amenities|demo|all]');
   process.exit(1);
 }
 
@@ -32,7 +34,9 @@ async function main(): Promise<void> {
   await AppDataSource.initialize();
 
   try {
-    if (target === 'cities' || target === 'all') {
+    const withCatalog = target === 'all' || target === 'demo';
+
+    if (target === 'cities' || withCatalog) {
       const cities = await loadCities();
       const result = await seedCities(AppDataSource, cities);
 
@@ -42,7 +46,7 @@ async function main(): Promise<void> {
       );
     }
 
-    if (target === 'zones' || target === 'all') {
+    if (target === 'zones' || withCatalog) {
       const zones = await loadZones();
       const result = await seedZones(AppDataSource, zones);
 
@@ -52,13 +56,25 @@ async function main(): Promise<void> {
       );
     }
 
-    if (target === 'amenities' || target === 'all') {
+    if (target === 'amenities' || withCatalog) {
       const result = await seedAmenities(AppDataSource);
 
       console.log(
         `Amenidades: ${result.total} en total, ${result.created} nuevas, ` +
           `${result.updated} actualizadas, ${result.removed} obsoletas eliminadas.`,
       );
+    }
+
+    if (target === 'demo' || target === 'all') {
+      const result = await seedDemo(AppDataSource);
+
+      console.log(
+        `Demo: ${result.users} usuarios, ${result.properties} propiedades, ` +
+          `${result.interests} intereses, ${result.matches} matches, ` +
+          `${result.conversations} conversaciones, ${result.messages} mensajes, ` +
+          `${result.blocks} bloqueos y ${result.reports} reportes.`,
+      );
+      console.log('Contraseña demo para todos los usuarios: Demo123!');
     }
   } finally {
     await AppDataSource.destroy();

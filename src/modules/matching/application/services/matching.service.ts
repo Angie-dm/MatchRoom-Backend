@@ -1,0 +1,558 @@
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { isUUID } from 'class-validator';
+import { DataSource, type EntityManager } from 'typeorm';
+import {
+  decodeCursor,
+  encodeCursor,
+} from '../../../../common/pagination/cursor.js';
+import { ChatService } from '../../../chat/application/services/chat.service.js';
+import { Notification } from '../../../notifications/domain/entities/index.js';
+import {
+  ListProfilesResponseDto,
+  PublicProfileResponseDto,
+} from '../../../profiles/application/dto/public-profile-response.dto.js';
+import { PublicProfilesService } from '../../../profiles/application/services/public-profiles.service.js';
+import type {
+  CreateInterestDto,
+  InterestResponseDto,
+  ListMatchesQueryDto,
+  ListRoommatesQueryDto,
+  MatchListResponseDto,
+  MatchResponseDto,
+} from '../dto/matching.dto.js';
+
+/**
+ * The document leaves the exact value open; 20/day is enough for an MVP and is
+ * applied only to `interested` actions (never to dismissals).
+ */
+const DAILY_INTEREST_LIMIT = 20;
+const MINIMUM_DISCOVERY_COMPLETENESS = 70;
+
+interface MatchRow {
+  id: string;
+  status: 'active' | 'unmatched';
+  matched_at: Date;
+  unmatched_at: Date | null;
+  user_a_id: string;
+  user_b_id: string;
+  other_user_id: string;
+  first_name: string | null;
+  last_name: string | null;
+  photo_asset_id: string | null;
+  conversation_id: string | null;
+}
+
+interface InterestRow {
+  action: 'interested' | 'dismissed';
+}
+
+interface CountRow {
+  count: string;
+}
+
+function normalizePair(
+  userAId: string,
+  userBId: string,
+): [string, string] {
+  return userAId < userBId ? [userAId, userBId] : [userBId, userAId];
+}
+
+/**
+ * Matching bounded context. Discovery is delegated to ProfilesModule so the
+ * privacy/discoverability predicate has a single implementation.
+ */
+@Injectable()
+export class MatchingService {
+  constructor(
+    @InjectDataSource() private readonly dataSource: DataSource,
+    private readonly profiles: PublicProfilesService,
+    private readonly chat: ChatService,
+  ) {}
+
+  listRoommates(
+    userId: string,
+    query: ListRoommatesQueryDto,
+  ): Promise<ListProfilesResponseDto> {
+    return this.profiles.listProfiles(userId, query);
+  }
+
+  getRoommate(
+    userId: string,
+    targetUserId: string,
+  ): Promise<PublicProfileResponseDto> {
+    if (!isUUID(targetUserId)) {
+      throw new BadRequestException('Invalid userId');
+    }
+    return this.profiles.getPublicProfile(userId, targetUserId);
+  }
+
+  async setInterest(
+    userId: string,
+    input: CreateInterestDto,
+  ): Promise<InterestResponseDto> {
+    const targetUserId = input.targetUserId;
+
+    if (userId === targetUserId) {
+      throw new BadRequestException('You cannot send an interest to yourself');
+    }
+    await this.assertVerifiedUser(userId);
+    await this.assertEligibleTarget(targetUserId);
+
+    if (await this.isBlocked(userId, targetUserId)) {
+      throw new ForbiddenException(
+        'A block prevents interest between these users',
+      );
+    }
+
+    const startOfUtcDay = new Date();
+    startOfUtcDay.setUTCHours(0, 0, 0, 0);
+
+    return this.dataSource.transaction(async (manager) => {
+      const [existing] = await manager.query<InterestRow[]>(
+        `SELECT action FROM user_interests
+         WHERE from_user_id = $1 AND to_user_id = $2`,
+        [userId, targetUserId],
+      );
+
+      let dailyRemaining = await this.countDailyInterests(
+        manager,
+        userId,
+        startOfUtcDay,
+      );
+
+      if (
+        input.action === 'interested' &&
+        existing?.action !== 'interested'
+      ) {
+        if (dailyRemaining <= 0) {
+          throw new BadRequestException(
+            `Daily interest limit reached (${DAILY_INTEREST_LIMIT})`,
+          );
+        }
+        dailyRemaining -= 1;
+      }
+
+      await manager.query(
+        `
+          INSERT INTO user_interests (
+            from_user_id, to_user_id, action, created_at, updated_at
+          )
+          VALUES ($1, $2, $3, now(), now())
+          ON CONFLICT (from_user_id, to_user_id)
+          DO UPDATE SET action = EXCLUDED.action, updated_at = now()
+        `,
+        [userId, targetUserId, input.action],
+      );
+
+      if (input.action !== 'interested') {
+        return {
+          action: input.action,
+          matched: false,
+          matchId: null,
+          conversationId: null,
+          dailyRemaining,
+        };
+      }
+
+      const [reverse] = await manager.query<InterestRow[]>(
+        `SELECT action FROM user_interests
+         WHERE from_user_id = $1 AND to_user_id = $2`,
+        [targetUserId, userId],
+      );
+
+      if (reverse?.action !== 'interested') {
+        return {
+          action: input.action,
+          matched: false,
+          matchId: null,
+          conversationId: null,
+          dailyRemaining,
+        };
+      }
+
+      const [userAId, userBId] = normalizePair(userId, targetUserId);
+      const inserted = await manager.query<Array<{ id: string }>>(
+        `
+          INSERT INTO matches (user_a_id, user_b_id, status, matched_at)
+          VALUES ($1, $2, 'active', now())
+          ON CONFLICT (user_a_id, user_b_id) DO NOTHING
+          RETURNING id::text AS id
+        `,
+        [userAId, userBId],
+      );
+
+      let matchId: string | null = null;
+      let matched = false;
+
+      if (inserted.length > 0) {
+        matchId = inserted[0].id;
+        matched = true;
+
+        await this.chat.createRoommateConversation(
+          matchId,
+          userAId,
+          userBId,
+          manager,
+        );
+
+        await manager.getRepository(Notification).insert([
+          {
+            userId: userAId,
+            kind: 'new_match',
+            data: { matchId, otherUserId: userBId },
+          },
+          {
+            userId: userBId,
+            kind: 'new_match',
+            data: { matchId, otherUserId: userAId },
+          },
+        ]);
+      } else {
+        const [existingMatch] = await manager.query<
+          Array<{ id: string; status: 'active' | 'unmatched' }>
+        >(
+          `SELECT id::text AS id, status FROM matches
+           WHERE user_a_id = $1 AND user_b_id = $2`,
+          [userAId, userBId],
+        );
+
+        if (existingMatch?.status === 'active') {
+          matchId = existingMatch.id;
+          matched = true;
+          await this.chat.createRoommateConversation(
+            matchId,
+            userAId,
+            userBId,
+            manager,
+          );
+        }
+      }
+
+      const conversationId = matchId
+        ? await this.findConversationId(manager, matchId)
+        : null;
+
+      return {
+        action: input.action,
+        matched,
+        matchId,
+        conversationId,
+        dailyRemaining,
+      };
+    });
+  }
+
+  async revertDismiss(userId: string, targetUserId: string): Promise<void> {
+    if (userId === targetUserId) {
+      throw new BadRequestException('Invalid target user');
+    }
+
+    const deleted = await this.dataSource.query<Array<{ id: string }>>(
+      `DELETE FROM user_interests
+       WHERE from_user_id = $1 AND to_user_id = $2 AND action = 'dismissed'
+       RETURNING id::text AS id`,
+      [userId, targetUserId],
+    );
+
+    if (deleted.length === 0) {
+      throw new BadRequestException(
+        'Only one of your own dismissed profiles can be reverted',
+      );
+    }
+  }
+
+  async listMatches(
+    userId: string,
+    query: ListMatchesQueryDto,
+  ): Promise<MatchListResponseDto> {
+    const cursor = this.readMatchCursor(query.cursor);
+    const rows = await this.dataSource.query<MatchRow[]>(
+      `
+        SELECT
+          m.id::text AS id,
+          m.status,
+          m.matched_at,
+          m.unmatched_at,
+          m.user_a_id::text AS user_a_id,
+          m.user_b_id::text AS user_b_id,
+          CASE WHEN m.user_a_id = $1 THEN m.user_b_id ELSE m.user_a_id END
+            AS other_user_id,
+          p.first_name,
+          p.last_name,
+          CASE WHEN COALESCE(ps.show_photo, true) THEN p.photo_asset_id::text
+               ELSE NULL END AS photo_asset_id,
+          c.id::text AS conversation_id
+        FROM matches m
+        LEFT JOIN profiles p
+          ON p.user_id = CASE WHEN m.user_a_id = $1 THEN m.user_b_id
+                              ELSE m.user_a_id END
+        LEFT JOIN privacy_settings ps ON ps.user_id = p.user_id
+        LEFT JOIN conversations c ON c.match_id = m.id
+        WHERE (m.user_a_id = $1 OR m.user_b_id = $1)
+          AND m.status = $2
+          AND (
+            $3::timestamptz IS NULL
+            OR m.matched_at < $3::timestamptz
+            OR (m.matched_at = $3::timestamptz AND m.id::text < $4)
+          )
+        ORDER BY m.matched_at DESC, m.id DESC
+        LIMIT $5
+      `,
+      [
+        userId,
+        query.status,
+        cursor?.matchedAt ?? null,
+        cursor?.id ?? null,
+        query.limit + 1,
+      ],
+    );
+
+    const hasMore = rows.length > query.limit;
+    const page = hasMore ? rows.slice(0, query.limit) : rows;
+    const last = page.at(-1);
+
+    return {
+      data: page.map((row) => this.toMatchDto(row)),
+      nextCursor:
+        hasMore && last
+          ? encodeCursor({ m: last.matched_at.toISOString(), i: last.id })
+          : null,
+    };
+  }
+
+  async getMatch(userId: string, matchId: string): Promise<MatchResponseDto> {
+    const row = await this.findMatchRow(matchId, userId);
+    if (!row) {
+      throw new NotFoundException('Match not found');
+    }
+    this.assertParticipant(userId, row);
+    return this.toMatchDto(row);
+  }
+
+  async unmatch(userId: string, matchId: string): Promise<MatchResponseDto> {
+    await this.dataSource.transaction(async (manager) => {
+      const rows = await manager.query<MatchRow[]>(
+        'SELECT * FROM matches WHERE id = $1 FOR UPDATE',
+        [matchId],
+      );
+      const match = rows[0];
+
+      if (!match) {
+        throw new NotFoundException('Match not found');
+      }
+      this.assertParticipant(userId, match);
+
+      const updated = await manager.query<Array<{ id: string }>>(
+        `
+          UPDATE matches
+          SET status = 'unmatched', unmatched_by = $2, unmatched_at = now()
+          WHERE id = $1 AND status = 'active'
+          RETURNING id::text AS id
+        `,
+        [matchId, userId],
+      );
+
+      if (updated.length > 0) {
+        await this.chat.closeForMatch(matchId, 'unmatched', manager);
+      }
+    });
+
+    return this.getMatch(userId, matchId);
+  }
+
+  /**
+   * Hook used by SafetyModule when a block is created. The conversation is
+   * closed with `blocked` by the caller so the reason stays accurate.
+   */
+  async unmatchBetweenUsers(
+    actorId: string,
+    firstUserId: string,
+    secondUserId: string,
+    manager?: EntityManager,
+  ): Promise<string[]> {
+    const [userAId, userBId] = normalizePair(firstUserId, secondUserId);
+    const run = async (entityManager: EntityManager): Promise<string[]> => {
+      const rows = await entityManager.query<Array<{ id: string }>>(
+        `
+          UPDATE matches
+          SET status = 'unmatched', unmatched_by = $3, unmatched_at = now()
+          WHERE user_a_id = $1 AND user_b_id = $2 AND status = 'active'
+          RETURNING id::text AS id
+        `,
+        [userAId, userBId, actorId],
+      );
+      return rows.map((row) => row.id);
+    };
+
+    return manager ? run(manager) : this.dataSource.transaction(run);
+  }
+
+  private async countDailyInterests(
+    manager: EntityManager,
+    userId: string,
+    since: Date,
+  ): Promise<number> {
+    const [row] = await manager.query<CountRow[]>(
+      `SELECT COUNT(*)::text AS count
+       FROM user_interests
+       WHERE from_user_id = $1 AND action = 'interested' AND created_at >= $2`,
+      [userId, since],
+    );
+    return Number(row?.count ?? 0);
+  }
+
+  private async findConversationId(
+    manager: EntityManager,
+    matchId: string,
+  ): Promise<string | null> {
+    const rows = await manager.query<Array<{ id: string }>>(
+      'SELECT id::text AS id FROM conversations WHERE match_id = $1',
+      [matchId],
+    );
+    return rows[0]?.id ?? null;
+  }
+
+  private async findMatchRow(
+    matchId: string,
+    requesterId: string,
+  ): Promise<MatchRow | undefined> {
+    if (!isUUID(matchId)) {
+      throw new BadRequestException('Invalid matchId');
+    }
+
+    const rows = await this.dataSource.query<MatchRow[]>(
+      `
+        SELECT
+          m.id::text AS id,
+          m.status,
+          m.matched_at,
+          m.unmatched_at,
+          m.user_a_id::text AS user_a_id,
+          m.user_b_id::text AS user_b_id,
+          CASE WHEN m.user_a_id = $2 THEN m.user_b_id ELSE m.user_a_id END
+            AS other_user_id,
+          p.first_name,
+          p.last_name,
+          CASE WHEN COALESCE(ps.show_photo, true) THEN p.photo_asset_id::text
+               ELSE NULL END AS photo_asset_id,
+          c.id::text AS conversation_id
+        FROM matches m
+        LEFT JOIN profiles p ON p.user_id = m.user_a_id
+        LEFT JOIN privacy_settings ps ON ps.user_id = p.user_id
+        LEFT JOIN conversations c ON c.match_id = m.id
+        WHERE m.id = $1
+      `,
+      [matchId, requesterId],
+    );
+
+    return rows[0];
+  }
+
+  private assertParticipant(userId: string, match: MatchRow): void {
+    if (userId !== match.user_a_id && userId !== match.user_b_id) {
+      throw new ForbiddenException('You are not a participant of this match');
+    }
+  }
+
+  private toMatchDto(row: MatchRow): MatchResponseDto {
+    return {
+      id: row.id,
+      status: row.status,
+      matchedAt: row.matched_at.toISOString(),
+      unmatchedAt: row.unmatched_at?.toISOString() ?? null,
+      otherUser: {
+        userId: row.other_user_id,
+        firstName: row.first_name,
+        lastName: row.last_name,
+        photoAssetId: row.photo_asset_id,
+      },
+      conversationId: row.conversation_id,
+    };
+  }
+
+  private readMatchCursor(
+    rawCursor: string | undefined,
+  ): { matchedAt: string; id: string } | undefined {
+    const payload = decodeCursor(rawCursor);
+    if (!payload) return undefined;
+
+    if (
+      typeof payload.m !== 'string' ||
+      typeof payload.i !== 'string' ||
+      !isUUID(payload.i) ||
+      Number.isNaN(Date.parse(payload.m))
+    ) {
+      throw new BadRequestException('Invalid pagination cursor');
+    }
+
+    return { matchedAt: payload.m, id: payload.i };
+  }
+
+  private async isBlocked(
+    firstUserId: string,
+    secondUserId: string,
+  ): Promise<boolean> {
+    const rows = await this.dataSource.query<Array<{ blocked: boolean }>>(
+      `SELECT EXISTS (
+         SELECT 1 FROM user_blocks
+         WHERE (blocker_id = $1 AND blocked_id = $2)
+            OR (blocker_id = $2 AND blocked_id = $1)
+       ) AS blocked`,
+      [firstUserId, secondUserId],
+    );
+    return rows[0]?.blocked ?? false;
+  }
+
+  private async assertVerifiedUser(userId: string): Promise<void> {
+    const rows = await this.dataSource.query<
+      Array<{
+        status: string;
+        identity_status: string;
+        email_verified_at: Date | null;
+      }>
+    >(
+      `SELECT status, identity_status, email_verified_at
+       FROM users WHERE id = $1`,
+      [userId],
+    );
+    const user = rows[0];
+
+    if (
+      !user ||
+      user.status !== 'active' ||
+      user.identity_status !== 'verified' ||
+      !user.email_verified_at
+    ) {
+      throw new ForbiddenException(
+        'An active account with verified email and identity is required',
+      );
+    }
+  }
+
+  private async assertEligibleTarget(targetUserId: string): Promise<void> {
+    const rows = await this.dataSource.query<
+      Array<{ status: string; completeness_pct: number | null }>
+    >(
+      `SELECT u.status, p.completeness_pct
+       FROM users u
+       LEFT JOIN profiles p ON p.user_id = u.id
+       WHERE u.id = $1`,
+      [targetUserId],
+    );
+    const target = rows[0];
+
+    if (
+      !target ||
+      target.status !== 'active' ||
+      (target.completeness_pct ?? 0) < MINIMUM_DISCOVERY_COMPLETENESS
+    ) {
+      throw new NotFoundException('User is not available for matching');
+    }
+  }
+}

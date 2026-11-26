@@ -137,6 +137,18 @@ export class PublicProfilesService {
     }
 
     if (requesterId !== targetUserId) {
+      const blocked = await this.dataSource.query<Array<{ blocked: boolean }>>(
+        `SELECT EXISTS (
+           SELECT 1 FROM user_blocks
+           WHERE (blocker_id = $1 AND blocked_id = $2)
+              OR (blocker_id = $2 AND blocked_id = $1)
+         ) AS blocked`,
+        [requesterId, targetUserId],
+      );
+      if (blocked[0]?.blocked) {
+        throw new NotFoundException('Profile not found');
+      }
+
       const privacy = await this.dataSource
         .getRepository(PrivacySetting)
         .findOneBy({ userId: targetUserId });
@@ -162,6 +174,22 @@ export class PublicProfilesService {
     requesterId: string,
     query: ListProfilesQueryDto,
   ): Promise<ListProfilesResponseDto> {
+    if (
+      query.budgetMin !== undefined &&
+      query.budgetMax !== undefined &&
+      query.budgetMin > query.budgetMax
+    ) {
+      throw new BadRequestException('budgetMin must be <= budgetMax');
+    }
+
+    if (
+      query.minAge !== undefined &&
+      query.maxAge !== undefined &&
+      query.minAge > query.maxAge
+    ) {
+      throw new BadRequestException('minAge must be <= maxAge');
+    }
+
     const requester = await this.getActiveUser(requesterId);
 
     const qb = this.dataSource
@@ -225,6 +253,89 @@ export class PublicProfilesService {
 
     if (query.cityId) {
       qb.andWhere('p.city_id = :cityId', { cityId: query.cityId });
+    }
+
+    if (query.zoneIds && query.zoneIds.length > 0) {
+      qb.andWhere(
+        `EXISTS (
+          SELECT 1 FROM user_preferred_zones upz
+          WHERE upz.user_id = p.user_id AND upz.zone_id IN (:...zoneIds)
+        )`,
+        { zoneIds: query.zoneIds },
+      );
+    }
+
+    if (query.budgetMin !== undefined || query.budgetMax !== undefined) {
+      qb.andWhere(
+        `EXISTS (
+          SELECT 1 FROM housing_preferences hp
+          WHERE hp.user_id = p.user_id
+            AND COALESCE(hp.budget_max, 999999999) >= :budgetMin
+            AND COALESCE(hp.budget_min, 0) <= :budgetMax
+        )`,
+        {
+          budgetMin: query.budgetMin ?? 0,
+          budgetMax: query.budgetMax ?? 999999999,
+        },
+      );
+    }
+
+    if (query.minAge !== undefined || query.maxAge !== undefined) {
+      const minBirthDate = new Date();
+      minBirthDate.setUTCFullYear(
+        minBirthDate.getUTCFullYear() - (query.maxAge ?? 120) - 1,
+      );
+      const maxBirthDate = new Date();
+      maxBirthDate.setUTCFullYear(
+        maxBirthDate.getUTCFullYear() - (query.minAge ?? 0),
+      );
+
+      qb.andWhere(
+        `p.birth_date IS NOT NULL
+          AND p.birth_date > :minBirthDate
+          AND p.birth_date <= :maxBirthDate`,
+        { minBirthDate, maxBirthDate },
+      );
+    }
+
+    if (query.smokes !== undefined) {
+      qb.andWhere(
+        `EXISTS (
+          SELECT 1 FROM lifestyle_profiles lp
+          WHERE lp.user_id = p.user_id AND lp.smokes = :smokes
+        )`,
+        { smokes: query.smokes },
+      );
+    }
+
+    if (query.hasPets !== undefined) {
+      qb.andWhere(
+        `EXISTS (
+          SELECT 1 FROM lifestyle_profiles lp
+          WHERE lp.user_id = p.user_id AND lp.has_pets = :hasPets
+        )`,
+        { hasPets: query.hasPets },
+      );
+    }
+
+    if (query.workSchedule) {
+      qb.andWhere(
+        `EXISTS (
+          SELECT 1 FROM lifestyle_profiles lp
+          WHERE lp.user_id = p.user_id AND lp.work_schedule = :workSchedule
+        )`,
+        { workSchedule: query.workSchedule },
+      );
+    }
+
+    if (query.moveInDate) {
+      qb.andWhere(
+        `EXISTS (
+          SELECT 1 FROM housing_preferences hp
+          WHERE hp.user_id = p.user_id AND hp.move_in_date <= :moveInDate
+        )`,
+        { moveInDate: query.moveInDate },
+      );
     }
 
     if (query.cursor) {

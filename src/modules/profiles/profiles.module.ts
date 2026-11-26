@@ -36,6 +36,6 @@ import { AccountsModule } from '../accounts/accounts.module.js';
     ProfileCompletenessService,
     PublicProfilesService,
   ],
-  exports: [ProfilesService],
+  exports: [ProfilesService, PublicProfilesService],
 })
 export class ProfilesModule {}
