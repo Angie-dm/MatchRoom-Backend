@@ -8,34 +8,27 @@ import {
   ParseUUIDPipe,
   Put,
   Query,
+  UseGuards,
 } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
   ApiConflictResponse,
   ApiForbiddenResponse,
-  ApiHeader,
   ApiNoContentResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
-import {
-  CURRENT_USER_ID_DESCRIPTION,
-  CURRENT_USER_ID_HEADER,
-  CurrentUserId,
-} from '../../../../common/http/current-user-id.decorator.js';
+import { CurrentUserId } from '../../../../common/auth/index.js';
+import { SessionGuard } from '../../../accounts/presentation/guards/session.guard.js';
 import { PaginationQueryDto } from '../../application/dto/pagination-query.dto.js';
 import { FavoritePropertyListResponseDto } from '../../application/dto/property-response.dto.js';
 import { PropertiesService } from '../../application/services/properties.service.js';
 
 @ApiTags('properties')
 @Controller('properties')
-@ApiHeader({
-  name: CURRENT_USER_ID_HEADER,
-  required: true,
-  description: CURRENT_USER_ID_DESCRIPTION,
-})
+@UseGuards(SessionGuard)
 export class PropertyFavoritesController {
   constructor(private readonly propertiesService: PropertiesService) {}
 

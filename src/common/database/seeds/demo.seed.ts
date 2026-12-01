@@ -884,6 +884,28 @@ export async function seedDemo(dataSource: DataSource): Promise<DemoSeedResult> 
     }
   }
 
+  const amenityRows = await dataSource.query<Array<{ code: string; id: string }>>(
+    'SELECT code, id::text AS id FROM amenities',
+  );
+  const amenityIds = new Map(amenityRows.map((row) => [row.code, row.id]));
+  const requiredAmenities = [
+    'internet',
+    'estacionamiento',
+    'amueblado',
+    'cocina_equipada',
+    'refrigerador',
+    'mascotas_permitidas',
+    'seguridad_24_7',
+    'aire_acondicionado',
+  ];
+  for (const code of requiredAmenities) {
+    if (!amenityIds.has(code)) {
+      throw new Error(
+        `Falta la amenidad "${code}". Ejecuta primero npm run seed -- amenities`,
+      );
+    }
+  }
+
   const userIds = new Map<string, string>();
   for (const user of USERS) {
     const rows = await dataSource.query<Array<{ id: string }>>(
@@ -1111,28 +1133,6 @@ export async function seedDemo(dataSource: DataSource): Promise<DemoSeedResult> 
       `,
       [userId],
     );
-  }
-
-  const amenityRows = await dataSource.query<Array<{ code: string; id: string }>>(
-    'SELECT code, id::text AS id FROM amenities',
-  );
-  const amenityIds = new Map(amenityRows.map((row) => [row.code, row.id]));
-  const requiredAmenities = [
-    'internet',
-    'estacionamiento',
-    'amueblado',
-    'cocina_equipada',
-    'refrigerador',
-    'mascotas_permitidas',
-    'seguridad_24_7',
-    'aire_acondicionado',
-  ];
-  for (const code of requiredAmenities) {
-    if (!amenityIds.has(code)) {
-      throw new Error(
-        `Falta la amenidad "${code}". Ejecuta primero npm run seed -- amenities`,
-      );
-    }
   }
 
   for (const user of USERS) {

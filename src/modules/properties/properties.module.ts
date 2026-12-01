@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { AccountsModule } from '../accounts/accounts.module.js';
 import {
   FavoriteProperty,
   Property,
@@ -9,6 +10,7 @@ import {
 } from './domain/entities/index.js';
 import { PropertiesService } from './application/services/properties.service.js';
 import { PropertyQueryService } from './application/services/property-query.service.js';
+import { PropertyModerationService } from './application/services/property-moderation.service.js';
 import { PropertiesController } from './presentation/controllers/properties.controller.js';
 import { PropertyContactsController } from './presentation/controllers/property-contacts.controller.js';
 import { PropertyFavoritesController } from './presentation/controllers/property-favorites.controller.js';
@@ -19,6 +21,7 @@ import { PropertyFavoritesController } from './presentation/controllers/property
  */
 @Module({
   imports: [
+    AccountsModule,
     TypeOrmModule.forFeature([
       Property,
       PropertyPhoto,
@@ -32,7 +35,7 @@ import { PropertyFavoritesController } from './presentation/controllers/property
     PropertyFavoritesController,
     PropertyContactsController,
   ],
-  providers: [PropertiesService, PropertyQueryService],
+  providers: [PropertiesService, PropertyQueryService, PropertyModerationService],
   exports: [PropertiesService],
 })
 export class PropertiesModule {}

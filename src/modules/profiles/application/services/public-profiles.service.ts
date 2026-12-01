@@ -43,7 +43,10 @@ import {
   toZoneSummary,
 } from './profile-response.mapper.js';
 
-const MINIMUM_DISCOVERY_COMPLETENESS = 70;
+// The four-step onboarding can legitimately reach 67% without optional
+// contact phone, photo or amenities. Requiring 70% made fully completed
+// Google and local onboarding profiles undiscoverable.
+const MINIMUM_DISCOVERY_COMPLETENESS = 67;
 
 interface EffectivePrivacy {
   profileVisibility: ProfileVisibility;
@@ -159,6 +162,10 @@ export class PublicProfilesService {
         throw new NotFoundException('Profile not found');
       }
 
+      if (!(await this.hasRequiredConsent(targetUserId))) {
+        throw new NotFoundException('Profile not found');
+      }
+
       await this.assertVisible(requester, targetUserId, effectivePrivacy);
     }
 
@@ -167,6 +174,66 @@ export class PublicProfilesService {
       throw new NotFoundException('Profile not found');
     }
 
+    return projection;
+  }
+
+  /**
+   * Returns the same public projection for an already-established interest.
+   *
+   * Discovery consent controls inclusion in search results. It must not hide a
+   * pending interest from its intended recipient after the sender explicitly
+   * initiated that contact. Account status, blocks and restrictive visibility
+   * still apply, and the relationship is verified server-side rather than
+   * trusting an identifier supplied by the client.
+   */
+  async getPublicProfileForInterest(
+    requesterId: string,
+    targetUserId: string,
+  ): Promise<PublicProfileResponseDto> {
+    const requester = await this.getActiveUser(requesterId);
+    const target = await this.dataSource
+      .getRepository(User)
+      .findOneBy({ id: targetUserId });
+    const profile = await this.dataSource
+      .getRepository(Profile)
+      .findOneBy({ userId: targetUserId });
+
+    if (!target || target.status !== 'active' || !profile) {
+      throw new NotFoundException('Profile not found');
+    }
+
+    const related = await this.dataSource.query<Array<{ related: boolean }>>(
+      `SELECT EXISTS (
+         SELECT 1 FROM user_interests
+         WHERE action = 'interested'
+           AND ((from_user_id = $1 AND to_user_id = $2)
+             OR (from_user_id = $2 AND to_user_id = $1))
+       ) AS related`,
+      [requesterId, targetUserId],
+    );
+    if (!related[0]?.related || (await this.hasBlock(requesterId, targetUserId))) {
+      throw new NotFoundException('Profile not found');
+    }
+
+    const privacy = await this.dataSource
+      .getRepository(PrivacySetting)
+      .findOneBy({ userId: targetUserId });
+    const effectivePrivacy = this.resolvePrivacy(privacy);
+
+    // A verified-only profile remains protected even when an interest exists.
+    // A pending interest itself is the explicit relationship that authorizes
+    // its recipient to see the sender, including for matches-only visibility.
+    if (
+      effectivePrivacy.profileVisibility === 'verified_only' &&
+      requester.identityStatus !== 'verified'
+    ) {
+      throw new NotFoundException('Profile not found');
+    }
+
+    const [projection] = await this.buildPublicProfiles([profile]);
+    if (!projection) {
+      throw new NotFoundException('Profile not found');
+    }
     return projection;
   }
 
@@ -207,6 +274,14 @@ export class PublicProfilesService {
         minimumCompleteness: MINIMUM_DISCOVERY_COMPLETENESS,
       })
       .andWhere('COALESCE(ps.appear_in_search, true) = true');
+
+    qb.andWhere(`EXISTS (
+      SELECT 1 FROM legal_acceptances la
+      WHERE la.user_id = p.user_id
+        AND la.document_type IN ('terms', 'privacy')
+      GROUP BY la.user_id
+      HAVING COUNT(DISTINCT la.document_type) = 2
+    )`);
 
     const visibility = `COALESCE(ps.profile_visibility, 'everyone')`;
     const visibilityConditions = [`${visibility} = 'everyone'`];
@@ -463,6 +538,22 @@ export class PublicProfilesService {
     });
 
     return count > 0;
+  }
+
+  private async hasRequiredConsent(userId: string): Promise<boolean> {
+    const rows = await this.dataSource.query<Array<{ accepted: boolean }>>(
+      `SELECT EXISTS (
+         SELECT 1
+         FROM legal_acceptances
+         WHERE user_id = $1
+           AND document_type IN ('terms', 'privacy')
+         GROUP BY user_id
+         HAVING COUNT(DISTINCT document_type) = 2
+       ) AS accepted`,
+      [userId],
+    );
+
+    return rows[0]?.accepted ?? false;
   }
 
   private async buildPublicProfiles(

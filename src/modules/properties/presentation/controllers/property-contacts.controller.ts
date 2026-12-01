@@ -1,29 +1,21 @@
-import { Controller, Get, Param, ParseUUIDPipe, Query } from '@nestjs/common';
+import { Controller, Get, Param, ParseUUIDPipe, Query, UseGuards } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
   ApiForbiddenResponse,
-  ApiHeader,
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
-import {
-  CURRENT_USER_ID_DESCRIPTION,
-  CURRENT_USER_ID_HEADER,
-  CurrentUserId,
-} from '../../../../common/http/current-user-id.decorator.js';
+import { CurrentUserId } from '../../../../common/auth/index.js';
+import { SessionGuard } from '../../../accounts/presentation/guards/session.guard.js';
 import { ContactsQueryDto } from '../../application/dto/contacts-query.dto.js';
 import { PropertyContactListResponseDto } from '../../application/dto/property-response.dto.js';
 import { PropertiesService } from '../../application/services/properties.service.js';
 
 @ApiTags('properties')
 @Controller('properties')
-@ApiHeader({
-  name: CURRENT_USER_ID_HEADER,
-  required: true,
-  description: CURRENT_USER_ID_DESCRIPTION,
-})
+@UseGuards(SessionGuard)
 export class PropertyContactsController {
   constructor(private readonly propertiesService: PropertiesService) {}
 

@@ -13,6 +13,7 @@ import {
 } from '../../../../common/pagination/cursor.js';
 import { ChatService } from '../../../chat/application/services/chat.service.js';
 import { Notification } from '../../../notifications/domain/entities/index.js';
+import { NotificationsService } from '../../../notifications/application/services/notifications.service.js';
 import {
   ListProfilesResponseDto,
   PublicProfileResponseDto,
@@ -21,10 +22,12 @@ import { PublicProfilesService } from '../../../profiles/application/services/pu
 import type {
   CreateInterestDto,
   InterestResponseDto,
+  ListInterestsQueryDto,
   ListMatchesQueryDto,
   ListRoommatesQueryDto,
   MatchListResponseDto,
   MatchResponseDto,
+  PendingInterestListResponseDto,
 } from '../dto/matching.dto.js';
 
 /**
@@ -32,7 +35,9 @@ import type {
  * applied only to `interested` actions (never to dismissals).
  */
 const DAILY_INTEREST_LIMIT = 20;
-const MINIMUM_DISCOVERY_COMPLETENESS = 70;
+// Keep eligibility consistent with PublicProfilesService. The normal
+// onboarding reaches 67% when optional phone, photo and amenities are absent.
+const MINIMUM_DISCOVERY_COMPLETENESS = 67;
 
 interface MatchRow {
   id: string;
@@ -50,6 +55,11 @@ interface MatchRow {
 
 interface InterestRow {
   action: 'interested' | 'dismissed';
+}
+
+interface PendingInterestRow {
+  user_id: string;
+  interested_at: Date;
 }
 
 interface CountRow {
@@ -73,6 +83,7 @@ export class MatchingService {
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly profiles: PublicProfilesService,
     private readonly chat: ChatService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   listRoommates(
@@ -82,14 +93,42 @@ export class MatchingService {
     return this.profiles.listProfiles(userId, query);
   }
 
-  getRoommate(
+  async getRoommate(
     userId: string,
     targetUserId: string,
   ): Promise<PublicProfileResponseDto> {
     if (!isUUID(targetUserId)) {
       throw new BadRequestException('Invalid userId');
     }
-    return this.profiles.getPublicProfile(userId, targetUserId);
+    try {
+      return await this.profiles.getPublicProfile(userId, targetUserId);
+    } catch (error) {
+      if (!(error instanceof NotFoundException)) {
+        throw error;
+      }
+
+      // A profile may be absent from discovery after its owner changes a
+      // search setting or when a historic interest predates legal-consent
+      // storage. A pending interest or active match is an already-authorized
+      // relationship, so resolve it through the relation-aware projection.
+      // That projection still verifies active accounts, blocks and restrictive
+      // verified-only visibility before returning any public data.
+      return this.profiles.getPublicProfileForInterest(userId, targetUserId);
+    }
+  }
+
+  listReceivedInterests(
+    userId: string,
+    query: ListInterestsQueryDto,
+  ): Promise<PendingInterestListResponseDto> {
+    return this.listPendingInterests(userId, 'received', query.limit);
+  }
+
+  listSentInterests(
+    userId: string,
+    query: ListInterestsQueryDto,
+  ): Promise<PendingInterestListResponseDto> {
+    return this.listPendingInterests(userId, 'sent', query.limit);
   }
 
   async setInterest(
@@ -113,30 +152,34 @@ export class MatchingService {
     const startOfUtcDay = new Date();
     startOfUtcDay.setUTCHours(0, 0, 0, 0);
 
-    return this.dataSource.transaction(async (manager) => {
+    const outcome = await this.dataSource.transaction(async (manager) => {
       const [existing] = await manager.query<InterestRow[]>(
         `SELECT action FROM user_interests
          WHERE from_user_id = $1 AND to_user_id = $2`,
         [userId, targetUserId],
       );
 
-      let dailyRemaining = await this.countDailyInterests(
+      const dailyCount = await this.countDailyInterests(
         manager,
         userId,
         startOfUtcDay,
       );
+      const isNewInterest =
+        input.action === 'interested' && existing?.action !== 'interested';
 
-      if (
-        input.action === 'interested' &&
-        existing?.action !== 'interested'
-      ) {
-        if (dailyRemaining <= 0) {
+      if (isNewInterest) {
+        if (dailyCount >= DAILY_INTEREST_LIMIT) {
           throw new BadRequestException(
             `Daily interest limit reached (${DAILY_INTEREST_LIMIT})`,
           );
         }
-        dailyRemaining -= 1;
       }
+      // Repeated requests for an existing interest are idempotent: they do
+      // not consume a second daily slot.
+      const dailyRemaining = Math.max(
+        0,
+        DAILY_INTEREST_LIMIT - dailyCount - (isNewInterest ? 1 : 0),
+      );
 
       await manager.query(
         `
@@ -157,6 +200,7 @@ export class MatchingService {
           matchId: null,
           conversationId: null,
           dailyRemaining,
+          pushRecipients: [],
         };
       }
 
@@ -167,12 +211,16 @@ export class MatchingService {
       );
 
       if (reverse?.action !== 'interested') {
+        if (isNewInterest) {
+          await this.createInterestNotification(manager, targetUserId, userId);
+        }
         return {
           action: input.action,
           matched: false,
           matchId: null,
           conversationId: null,
           dailyRemaining,
+          pushRecipients: [],
         };
       }
 
@@ -201,18 +249,18 @@ export class MatchingService {
           manager,
         );
 
-        await manager.getRepository(Notification).insert([
-          {
-            userId: userAId,
-            kind: 'new_match',
-            data: { matchId, otherUserId: userBId },
-          },
-          {
-            userId: userBId,
-            kind: 'new_match',
-            data: { matchId, otherUserId: userAId },
-          },
-        ]);
+        const notifications: Notification[] = [];
+        const pushRecipients: string[] = [];
+        if (await this.isInAppNotificationEnabled(manager, userAId, 'new_match')) {
+          notifications.push(manager.getRepository(Notification).create({ userId: userAId, kind: 'new_match', data: { matchId, otherUserId: userBId } }));
+          pushRecipients.push(userAId);
+        }
+        if (await this.isInAppNotificationEnabled(manager, userBId, 'new_match')) {
+          notifications.push(manager.getRepository(Notification).create({ userId: userBId, kind: 'new_match', data: { matchId, otherUserId: userAId } }));
+          pushRecipients.push(userBId);
+        }
+        if (notifications.length) await manager.getRepository(Notification).save(notifications);
+        return { action: input.action, matched, matchId, conversationId: await this.findConversationId(manager, matchId), dailyRemaining, pushRecipients };
       } else {
         const [existingMatch] = await manager.query<
           Array<{ id: string; status: 'active' | 'unmatched' }>
@@ -244,8 +292,14 @@ export class MatchingService {
         matchId,
         conversationId,
         dailyRemaining,
+        pushRecipients: [],
       };
     });
+    for (const recipientId of outcome.pushRecipients) {
+      void this.notifications.sendFcm(recipientId, { title: '¡Nuevo match!', body: 'Una persona también quiere conectar contigo.', path: outcome.conversationId ? `/mensajes/${outcome.conversationId}` : '/explorar', tag: `match-${outcome.matchId}` });
+    }
+    const { pushRecipients: _pushRecipients, ...response } = outcome;
+    return response;
   }
 
   async revertDismiss(userId: string, targetUserId: string): Promise<void> {
@@ -407,6 +461,102 @@ export class MatchingService {
     return Number(row?.count ?? 0);
   }
 
+  private async listPendingInterests(
+    userId: string,
+    direction: 'received' | 'sent',
+    limit: number,
+  ): Promise<PendingInterestListResponseDto> {
+    const sourceColumn = direction === 'received' ? 'from_user_id' : 'to_user_id';
+    const ownerColumn = direction === 'received' ? 'to_user_id' : 'from_user_id';
+    const rows = await this.dataSource.query<PendingInterestRow[]>(
+      `SELECT ui.${sourceColumn}::text AS user_id, ui.updated_at AS interested_at
+       FROM user_interests ui
+       WHERE ui.${ownerColumn} = $1
+         AND ui.action = 'interested'
+         AND NOT EXISTS (
+           SELECT 1 FROM matches m
+           WHERE m.status = 'active'
+             AND ((m.user_a_id = ui.from_user_id AND m.user_b_id = ui.to_user_id)
+               OR (m.user_a_id = ui.to_user_id AND m.user_b_id = ui.from_user_id))
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM user_blocks b
+           WHERE (b.blocker_id = $1 AND b.blocked_id = ui.${sourceColumn})
+              OR (b.blocker_id = ui.${sourceColumn} AND b.blocked_id = $1)
+         )
+       ORDER BY ui.updated_at DESC
+       LIMIT $2`,
+      [userId, limit],
+    );
+
+    const data = await Promise.all(
+      rows.map(async (row) => {
+        try {
+          return {
+            // A pending interest is an explicit relationship. Using the
+            // discovery projection here used to hide valid historic interests
+            // when a sender had not yet stored its search-consent record.
+            profile: await this.profiles.getPublicProfileForInterest(
+              userId,
+              row.user_id,
+            ),
+            interestedAt: row.interested_at.toISOString(),
+          };
+        } catch (error) {
+          if (error instanceof NotFoundException) return null;
+          throw error;
+        }
+      }),
+    );
+    return { data: data.filter((item) => item !== null) };
+  }
+
+  private async createInterestNotification(
+    manager: EntityManager,
+    recipientId: string,
+    actorId: string,
+  ): Promise<void> {
+    if (!(await this.isInAppNotificationEnabled(manager, recipientId, 'new_match'))) {
+      return;
+    }
+    const [actor] = await manager.query<
+      Array<{ first_name: string | null; last_name: string | null }>
+    >(
+      `SELECT first_name, last_name FROM profiles WHERE user_id = $1`,
+      [actorId],
+    );
+    const data = {
+      event: 'interest_received',
+      actorUserId: actorId,
+      actorFirstName: actor?.first_name ?? null,
+      actorLastName: actor?.last_name ?? null,
+    };
+    await manager.query(
+      `INSERT INTO notifications (user_id, kind, data)
+       SELECT $1, 'new_match', $2::jsonb
+       WHERE NOT EXISTS (
+         SELECT 1 FROM notifications n
+         WHERE n.user_id = $1
+           AND n.kind = 'new_match'
+           AND n.data @> $2::jsonb
+       )`,
+      [recipientId, JSON.stringify(data)],
+    );
+  }
+
+  private async isInAppNotificationEnabled(
+    manager: EntityManager,
+    userId: string,
+    kind: 'new_match' | 'new_message',
+  ): Promise<boolean> {
+    const [row] = await manager.query<Array<{ enabled: boolean }>>(
+      `SELECT enabled FROM notification_preferences
+       WHERE user_id = $1 AND notification_kind = $2 AND channel = 'in_app'`,
+      [userId, kind],
+    );
+    return row?.enabled ?? true;
+  }
+
   private async findConversationId(
     manager: EntityManager,
     matchId: string,
@@ -443,7 +593,9 @@ export class MatchingService {
                ELSE NULL END AS photo_asset_id,
           c.id::text AS conversation_id
         FROM matches m
-        LEFT JOIN profiles p ON p.user_id = m.user_a_id
+        LEFT JOIN profiles p
+          ON p.user_id = CASE WHEN m.user_a_id = $2 THEN m.user_b_id
+                              ELSE m.user_a_id END
         LEFT JOIN privacy_settings ps ON ps.user_id = p.user_id
         LEFT JOIN conversations c ON c.match_id = m.id
         WHERE m.id = $1

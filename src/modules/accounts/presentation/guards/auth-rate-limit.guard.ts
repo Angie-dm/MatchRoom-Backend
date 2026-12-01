@@ -16,7 +16,7 @@ export class AuthRateLimitGuard implements CanActivate {
     const now = Date.now(); const existing = this.buckets.get(key);
     const bucket = !existing || existing.resetAt <= now ? { count: 0, resetAt: now + options.windowMs } : existing;
     bucket.count += 1; this.buckets.set(key, bucket);
-    if (bucket.count > options.limit) throw new HttpException('Too many attempts. Try again later.', HttpStatus.TOO_MANY_REQUESTS);
+    if (bucket.count > options.limit) throw new HttpException('Has realizado demasiados intentos. Inténtalo nuevamente más tarde.', HttpStatus.TOO_MANY_REQUESTS);
     return true;
   }
 }

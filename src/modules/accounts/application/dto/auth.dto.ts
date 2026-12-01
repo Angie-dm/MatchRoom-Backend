@@ -110,6 +110,7 @@ export class PublicUserDto {
   id: string;
   email: string;
   activeMode: 'seeker' | 'landlord';
+  landlordEnabled: boolean;
   emailVerified: boolean;
   firstName: string | null;
   lastName: string | null;

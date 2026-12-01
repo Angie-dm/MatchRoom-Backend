@@ -11,25 +11,21 @@ import {
   Post,
   Put,
   Query,
+  UseGuards,
 } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
   ApiConflictResponse,
   ApiCreatedResponse,
   ApiForbiddenResponse,
-  ApiHeader,
   ApiNoContentResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
-import {
-  CURRENT_USER_ID_DESCRIPTION,
-  CURRENT_USER_ID_HEADER,
-  CurrentUserId,
-  OptionalCurrentUserId,
-} from '../../../../common/http/current-user-id.decorator.js';
+import { CurrentUserId } from '../../../../common/auth/index.js';
+import { SessionGuard } from '../../../accounts/presentation/guards/session.guard.js';
 import { ChangePropertyStatusDto } from '../../application/dto/change-property-status.dto.js';
 import { CreatePropertyDto } from '../../application/dto/create-property.dto.js';
 import { MyPropertiesQueryDto } from '../../application/dto/my-properties-query.dto.js';
@@ -42,7 +38,10 @@ import {
 import { SearchPropertiesQueryDto } from '../../application/dto/search-properties-query.dto.js';
 import { UpdatePropertyAmenitiesDto } from '../../application/dto/update-property-amenities.dto.js';
 import { UpdatePropertyDto } from '../../application/dto/update-property.dto.js';
-import { PropertiesService } from '../../application/services/properties.service.js';
+import {
+  PropertiesService,
+  type PropertyReviewResponse,
+} from '../../application/services/properties.service.js';
 
 @ApiTags('properties')
 @Controller('properties')
@@ -87,11 +86,7 @@ export class PropertiesController {
     description:
       'Lista los anuncios del usuario actual. Si no se envía status, excluye los eliminados.',
   })
-  @ApiHeader({
-    name: CURRENT_USER_ID_HEADER,
-    required: true,
-    description: CURRENT_USER_ID_DESCRIPTION,
-  })
+  @UseGuards(SessionGuard)
   @ApiOkResponse({ type: PropertyListResponseDto })
   @ApiForbiddenResponse({
     description: 'La cuenta no existe o no está activa.',
@@ -106,17 +101,24 @@ export class PropertiesController {
     return this.propertiesService.findMine(userId, query);
   }
 
+  @Get('me/:propertyId')
+  @UseGuards(SessionGuard)
+  @ApiOkResponse({ type: PropertyDetailDto })
+  @ApiForbiddenResponse({ description: 'El anuncio no pertenece al usuario.' })
+  getMineDetail(
+    @Param('propertyId', new ParseUUIDPipe()) propertyId: string,
+    @CurrentUserId() userId: string,
+  ): Promise<PropertyDetailDto> {
+    return this.propertiesService.getOwnedDetail(propertyId, userId);
+  }
+
   @Post()
   @ApiOperation({
     summary: 'Crear un borrador de anuncio',
     description:
       'El backend asigna landlord_id. Requiere cuenta activa, identidad verificada y modo arrendador habilitado.',
   })
-  @ApiHeader({
-    name: CURRENT_USER_ID_HEADER,
-    required: true,
-    description: CURRENT_USER_ID_DESCRIPTION,
-  })
+  @UseGuards(SessionGuard)
   @ApiCreatedResponse({ type: PropertyDetailDto })
   @ApiBadRequestResponse({
     description: 'Datos o catálogos inválidos.',
@@ -139,20 +141,14 @@ export class PropertiesController {
     description:
       'La dirección y ubicación exactas solo se devuelven al propietario o al interesado con una conversación de renta válida.',
   })
-  @ApiHeader({
-    name: CURRENT_USER_ID_HEADER,
-    required: false,
-    description: CURRENT_USER_ID_DESCRIPTION,
-  })
   @ApiOkResponse({ type: PropertyDetailDto })
   @ApiNotFoundResponse({
     description: 'El anuncio no existe, está eliminado o no es público.',
   })
   getDetail(
     @Param('propertyId', new ParseUUIDPipe()) propertyId: string,
-    @OptionalCurrentUserId() userId?: string,
   ): Promise<PropertyDetailDto> {
-    return this.propertiesService.getDetail(propertyId, userId);
+    return this.propertiesService.getDetail(propertyId);
   }
 
   @Patch(':propertyId')
@@ -161,11 +157,7 @@ export class PropertiesController {
     description:
       'No se puede editar mientras el anuncio está en revisión, rentado o eliminado.',
   })
-  @ApiHeader({
-    name: CURRENT_USER_ID_HEADER,
-    required: true,
-    description: CURRENT_USER_ID_DESCRIPTION,
-  })
+  @UseGuards(SessionGuard)
   @ApiOkResponse({ type: PropertyDetailDto })
   @ApiBadRequestResponse({
     description: 'Datos inválidos o estado actual no editable.',
@@ -187,11 +179,7 @@ export class PropertiesController {
   @ApiOperation({
     summary: 'Reemplazar las amenidades de un anuncio propio',
   })
-  @ApiHeader({
-    name: CURRENT_USER_ID_HEADER,
-    required: true,
-    description: CURRENT_USER_ID_DESCRIPTION,
-  })
+  @UseGuards(SessionGuard)
   @ApiOkResponse({ type: PropertyAmenitiesResponseDto })
   @ApiBadRequestResponse({
     description: 'Amenidad inexistente/inactiva o estado no editable.',
@@ -216,11 +204,7 @@ export class PropertiesController {
     description:
       'Valida los campos obligatorios y pasa el anuncio de draft/rejected a in_review, registrando el historial.',
   })
-  @ApiHeader({
-    name: CURRENT_USER_ID_HEADER,
-    required: true,
-    description: CURRENT_USER_ID_DESCRIPTION,
-  })
+  @UseGuards(SessionGuard)
   @ApiOkResponse({ type: PropertyDetailDto })
   @ApiBadRequestResponse({
     description: 'Anuncio incompleto o transición no permitida.',
@@ -233,7 +217,7 @@ export class PropertiesController {
   submitReview(
     @Param('propertyId', new ParseUUIDPipe()) propertyId: string,
     @CurrentUserId() userId: string,
-  ): Promise<PropertyDetailDto> {
+  ): Promise<PropertyReviewResponse> {
     return this.propertiesService.submitReview(propertyId, userId);
   }
 
@@ -243,11 +227,7 @@ export class PropertiesController {
     description:
       'Permite reservar, rentar, pausar o reactivar según las transiciones permitidas. El cambio y el historial se guardan en una transacción.',
   })
-  @ApiHeader({
-    name: CURRENT_USER_ID_HEADER,
-    required: true,
-    description: CURRENT_USER_ID_DESCRIPTION,
-  })
+  @UseGuards(SessionGuard)
   @ApiOkResponse({ type: PropertyDetailDto })
   @ApiBadRequestResponse({
     description: 'Estado destino o transición no permitida.',
@@ -272,11 +252,7 @@ export class PropertiesController {
     description:
       'Marca el anuncio como deleted y conserva el historial; no borra físicamente la fila.',
   })
-  @ApiHeader({
-    name: CURRENT_USER_ID_HEADER,
-    required: true,
-    description: CURRENT_USER_ID_DESCRIPTION,
-  })
+  @UseGuards(SessionGuard)
   @ApiNoContentResponse({ description: 'Anuncio marcado como eliminado.' })
   @ApiBadRequestResponse({ description: 'Transición no permitida.' })
   @ApiForbiddenResponse({ description: 'El anuncio no pertenece al usuario.' })

@@ -46,6 +46,7 @@ interface PropertyAmenityRow {
 
 interface PropertyRow {
   id: string;
+  landlordId: string;
   title: string | null;
   description: string | null;
   propertyType: PropertyType | null;
@@ -168,6 +169,7 @@ export class PropertyQueryService {
 
     query
       .select('p.id', 'id')
+      .addSelect('p.landlordId', 'landlordId')
       .addSelect('p.title', 'title')
       .addSelect('p.propertyType', 'propertyType')
       .addSelect('p.rentAmount', 'rentAmount')
@@ -677,6 +679,7 @@ export class PropertyQueryService {
   private toSummaryDto(row: PropertyRow): PropertySummaryDto {
     const dto = new PropertySummaryDto();
     dto.id = row.id;
+    dto.landlordId = row.landlordId;
     dto.title = row.title;
     dto.description = row.description;
     dto.propertyType = row.propertyType;
@@ -805,8 +808,12 @@ export class PropertyQueryService {
 
     const point = pointTransformer.from(value);
     return point
-      ? { latitude: point.latitude, longitude: point.longitude }
+      ? { latitude: this.roundPublicCoordinate(point.latitude), longitude: this.roundPublicCoordinate(point.longitude) }
       : null;
+  }
+
+  private roundPublicCoordinate(value: number): number {
+    return Math.round(value * 1000) / 1000;
   }
 
   private toTimestamp(value: Date | string | null | undefined): string | null {

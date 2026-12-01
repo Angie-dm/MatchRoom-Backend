@@ -49,25 +49,25 @@ export class DatabaseExceptionFilter implements ExceptionFilter {
         return {
           status: HttpStatus.CONFLICT,
           error: 'Conflict',
-          message: 'The resource already exists',
+          message: 'La operación entra en conflicto con información existente.',
         };
       case '23503':
         return {
           status: HttpStatus.CONFLICT,
           error: 'Conflict',
-          message: 'The resource is referenced by other records',
+          message: 'No es posible completar la operación porque el recurso está relacionado con otros datos.',
         };
       case '23514':
         return {
           status: HttpStatus.BAD_REQUEST,
           error: 'Bad Request',
-          message: 'The request violates a data constraint',
+          message: 'Revisa los datos proporcionados.',
         };
       default:
         return {
           status: HttpStatus.INTERNAL_SERVER_ERROR,
           error: 'Internal Server Error',
-          message: 'Internal server error',
+          message: 'Ocurrió un problema. Inténtalo nuevamente.',
         };
     }
   }

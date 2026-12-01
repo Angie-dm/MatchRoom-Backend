@@ -165,6 +165,7 @@ describe('AuthService', () => {
       id: 'user-1',
       email: 'ana@example.com',
       activeMode: 'seeker',
+        landlordEnabled: false,
       emailVerified: false,
       firstName: 'Ana',
       lastName: 'López',
@@ -200,7 +201,7 @@ describe('AuthService', () => {
     expect(users.save).toHaveBeenCalled();
   });
 
-  it('does not enable landlord mode without a verified identity', async () => {
+  it('enables landlord modality without granting publication approval', async () => {
     const users = repository({
       findOne: vi.fn().mockResolvedValue({
         id: 'user-1',
@@ -212,8 +213,13 @@ describe('AuthService', () => {
     });
     const { service } = serviceWith({ users });
 
-    await expect(service.enableLandlordMode('user-1')).rejects.toThrow(
-      /Identity verification/,
+    await service.enableLandlordMode('user-1');
+    expect(users.save).toHaveBeenCalled();
+    expect(users.save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        activeMode: 'landlord',
+        landlordEnabledAt: expect.any(Date),
+      }),
     );
   });
 });

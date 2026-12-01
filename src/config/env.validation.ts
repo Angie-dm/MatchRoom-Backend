@@ -32,6 +32,7 @@ export interface Environment {
   SMTP_SECURE: boolean;
   SMTP_USER: string | null;
   SMTP_PASSWORD: string | null;
+  FIREBASE_PROJECT_ID: string | null;
 }
 
 function required(
@@ -213,5 +214,6 @@ export function validateEnvironment(
     SMTP_SECURE: toOptionalBoolean(config, 'SMTP_SECURE', false),
     SMTP_USER: optional(config, 'SMTP_USER'),
     SMTP_PASSWORD: optional(config, 'SMTP_PASSWORD'),
+    FIREBASE_PROJECT_ID: optional(config, 'FIREBASE_PROJECT_ID'),
   };
 }

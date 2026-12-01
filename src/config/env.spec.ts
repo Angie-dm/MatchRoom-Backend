@@ -47,6 +47,7 @@ describe('validateEnvironment', () => {
       SMTP_SECURE: false,
       SMTP_USER: null,
       SMTP_PASSWORD: null,
+      FIREBASE_PROJECT_ID: null,
     });
   });
 
@@ -89,4 +90,5 @@ describe('validateEnvironment', () => {
       validateEnvironment({ ...validEnvironment, CORS_ORIGIN: '*' }),
     ).toThrow(/CORS_ORIGIN/);
   });
+
 });

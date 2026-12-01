@@ -21,6 +21,9 @@ export class PropertySummaryDto {
   @ApiProperty()
   id: string;
 
+  @ApiProperty()
+  landlordId: string;
+
   @ApiProperty({ type: String, nullable: true })
   title: string | null;
 

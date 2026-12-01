@@ -168,6 +168,12 @@ export class AuthService {
       if (!user || user.status !== 'active') {
         throw new UnauthorizedException('Unable to sign in');
       }
+      // Google only reaches this branch after verifyIdToken confirmed
+      // email_verified. Repair legacy accounts that were linked before the
+      // verification timestamp was persisted; this does not attest identity.
+      if (!user.emailVerifiedAt) {
+        user.emailVerifiedAt = new Date();
+      }
       user.lastLoginAt = new Date();
       await this.users.save(user);
       await this.createAccountRows(user.id);
@@ -475,11 +481,8 @@ export class AuthService {
   async enableLandlordMode(userId: string): Promise<PublicUserDto> {
     const user = await this.getUserById(userId);
     if (!user) throw new UnauthorizedException('Authentication is required');
-    if (user.identityStatus !== 'verified' || !user.identityVerifiedAt) {
-      throw new ForbiddenException(
-        'Identity verification is required to enable landlord mode',
-      );
-    }
+    // Enabling the landlord modality is not publication approval. Property
+    // publication keeps its own identity-verification check in Properties.
     if (!user.landlordEnabledAt) user.landlordEnabledAt = new Date();
     user.activeMode = 'landlord';
     await this.users.save(user);
@@ -565,6 +568,7 @@ export class AuthService {
       id: user.id,
       email: user.email,
       activeMode: user.activeMode,
+      landlordEnabled: Boolean(user.landlordEnabledAt),
       emailVerified: Boolean(user.emailVerifiedAt),
       firstName: profile.firstName,
       lastName: profile.lastName,

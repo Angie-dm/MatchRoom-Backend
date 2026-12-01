@@ -10,6 +10,7 @@ import {
   Min,
 } from 'class-validator';
 import { ListProfilesQueryDto } from '../../../profiles/application/dto/list-profiles-query.dto.js';
+import { PublicProfileResponseDto } from '../../../profiles/application/dto/public-profile-response.dto.js';
 import type { InterestAction, MatchStatus } from '../../domain/entities/index.js';
 
 export const INTEREST_ACTIONS: readonly InterestAction[] = [
@@ -48,6 +49,29 @@ export class InterestResponseDto {
 
   @ApiProperty({ minimum: 0 })
   dailyRemaining: number;
+}
+
+export class ListInterestsQueryDto {
+  @ApiPropertyOptional({ default: 50, minimum: 1, maximum: 50 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(50)
+  limit: number = 50;
+}
+
+export class PendingInterestDto {
+  @ApiProperty({ type: PublicProfileResponseDto })
+  profile: PublicProfileResponseDto;
+
+  @ApiProperty({ format: 'date-time' })
+  interestedAt: string;
+}
+
+export class PendingInterestListResponseDto {
+  @ApiProperty({ type: [PendingInterestDto] })
+  data: PendingInterestDto[];
 }
 
 export class ListMatchesQueryDto {

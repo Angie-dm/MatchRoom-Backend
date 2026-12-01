@@ -8,6 +8,8 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, type EntityManager } from 'typeorm';
 import { uuidv7 } from '../../../../common/utils/uuid.js';
 import { MediaAsset } from '../../../media/domain/entities/index.js';
+import { Notification } from '../../../notifications/domain/entities/index.js';
+import { NotificationsService } from '../../../notifications/application/services/notifications.service.js';
 import {
   Conversation,
   ConversationParticipant,
@@ -43,6 +45,7 @@ export class ChatService {
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly query: ChatQueryService,
     private readonly realtime: ChatRealtimeService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   listConversations(
@@ -266,7 +269,15 @@ export class ChatService {
           'UPDATE conversations SET last_message_at = $2 WHERE id = $1',
           [conversationId, message.created_at],
         );
-        return { message, created: true };
+        const pushRecipientId = other && (await this.isInAppNotificationEnabled(manager, other.userId, 'new_message')) ? other.userId : null;
+        if (pushRecipientId) {
+          await manager.getRepository(Notification).insert({
+            userId: pushRecipientId,
+            kind: 'new_message',
+            data: { conversationId },
+          });
+        }
+        return { message, created: true, pushRecipientId };
       }
 
       const existing = await manager.query<MessageRow[]>(
@@ -293,19 +304,22 @@ export class ChatService {
         throw new Error('Idempotent message could not be resolved');
       }
 
-      return { message: existing[0], created: false };
+      return { message: existing[0], created: false, pushRecipientId: null };
     });
 
     const dto = this.toMessageDto(result.message);
 
     if (result.created) {
-      this.realtime.emitToConversation(
-        conversationId,
-        'message:new',
-        dto,
-      );
+      // User rooms survive reconnects and deliver one event per connected
+      // client. Broadcasting this event to both the conversation and user
+      // rooms made a recipient that had joined the conversation receive it
+      // twice.
+      this.realtime.emitToUser(userId, 'message:new', dto);
       if (other) {
         this.realtime.emitToUser(other.userId, 'message:new', dto);
+      }
+      if (result.pushRecipientId) {
+        void this.notifications.sendFcm(result.pushRecipientId, { title: 'Nuevo mensaje', body: 'Tienes un nuevo mensaje en Match Room.', path: `/mensajes/${conversationId}`, tag: `message-${conversationId}` });
       }
     }
 
@@ -550,5 +564,18 @@ export class ChatService {
       'code' in error &&
       (error as { code?: unknown }).code === '23505'
     );
+  }
+
+  private async isInAppNotificationEnabled(
+    manager: EntityManager,
+    userId: string,
+    kind: 'new_message',
+  ): Promise<boolean> {
+    const [row] = await manager.query<Array<{ enabled: boolean }>>(
+      `SELECT enabled FROM notification_preferences
+       WHERE user_id = $1 AND notification_kind = $2 AND channel = 'in_app'`,
+      [userId, kind],
+    );
+    return row?.enabled ?? true;
   }
 }

@@ -39,6 +39,16 @@ import type { SearchPropertiesQueryDto } from '../dto/search-properties-query.dt
 import type { UpdatePropertyAmenitiesDto } from '../dto/update-property-amenities.dto.js';
 import type { UpdatePropertyDto } from '../dto/update-property.dto.js';
 import { PropertyQueryService } from './property-query.service.js';
+import {
+  PropertyModerationService,
+  type PropertyModerationResult,
+} from './property-moderation.service.js';
+
+export interface PropertyReviewResponse extends PropertyModerationResult {
+  approved: boolean;
+  requiresCorrections: boolean;
+  property: PropertyDetailDto;
+}
 
 @Injectable()
 export class PropertiesService {
@@ -49,6 +59,7 @@ export class PropertiesService {
     @InjectRepository(FavoriteProperty)
     private readonly favoriteRepository: Repository<FavoriteProperty>,
     private readonly queryService: PropertyQueryService,
+    private readonly moderationService: PropertyModerationService,
   ) {}
 
   search(filters: SearchPropertiesQueryDto): Promise<PropertyListResponseDto> {
@@ -104,6 +115,13 @@ export class PropertiesService {
       throw new NotFoundException('Property not found');
     }
 
+    return detail;
+  }
+
+  async getOwnedDetail(propertyId: string, userId: string): Promise<PropertyDetailDto> {
+    await this.getOwnedProperty(propertyId, userId);
+    const detail = await this.queryService.findDetail(propertyId, true);
+    if (!detail) throw new NotFoundException('Property not found');
     return detail;
   }
 
@@ -309,20 +327,22 @@ export class PropertiesService {
   async submitReview(
     propertyId: string,
     userId: string,
-  ): Promise<PropertyDetailDto> {
-    await this.dataSource.transaction(async (manager) => {
+  ): Promise<PropertyReviewResponse> {
+    const moderation = await this.dataSource.transaction(async (manager) => {
       const property = await this.findPropertyForUpdate(manager, propertyId);
       this.assertPropertyExists(property);
       this.assertOwner(property, userId);
       assertCanSubmitReview(property.status);
 
-      await this.assertCatalogConsistency(property.cityId, property.zoneId);
-      this.assertPropertyComplete(property);
+      const result = await this.moderationService.review(property);
+      if (result.errors.length > 0) {
+        return result;
+      }
 
       const fromStatus = property.status;
       property.status = 'in_review';
       property.rejectionReason = null;
-      property.reviewedAt = null;
+      property.reviewedAt = new Date();
 
       await manager.getRepository(Property).save(property);
       await this.recordStatusHistory(
@@ -332,9 +352,28 @@ export class PropertiesService {
         fromStatus,
         'in_review',
       );
+
+      property.status = 'active';
+      property.publishedAt ??= new Date();
+      await manager.getRepository(Property).save(property);
+      await this.recordStatusHistory(
+        manager,
+        property.id,
+        null,
+        'in_review',
+        'active',
+        'Aprobación automática mediante reglas internas.',
+      );
+      return result;
     });
 
-    return this.getDetail(propertyId, userId);
+    const property = await this.getDetail(propertyId, userId);
+    return {
+      ...moderation,
+      approved: moderation.errors.length === 0,
+      requiresCorrections: moderation.errors.length > 0,
+      property,
+    };
   }
 
   async changeStatus(

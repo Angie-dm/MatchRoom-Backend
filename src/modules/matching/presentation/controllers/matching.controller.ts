@@ -29,10 +29,12 @@ import {
 import {
   CreateInterestDto,
   InterestResponseDto,
+  ListInterestsQueryDto,
   ListMatchesQueryDto,
   ListRoommatesQueryDto,
   MatchListResponseDto,
   MatchResponseDto,
+  PendingInterestListResponseDto,
 } from '../../application/dto/matching.dto.js';
 import { MatchingService } from '../../application/services/matching.service.js';
 
@@ -90,6 +92,24 @@ export class MatchingController {
     @Body() dto: CreateInterestDto,
   ): Promise<InterestResponseDto> {
     return this.matchingService.setInterest(userId, dto);
+  }
+
+  @Get('interests/received')
+  @ApiOperation({ summary: 'Lista intereses pendientes recibidos' })
+  listReceivedInterests(
+    @CurrentUserId() userId: string,
+    @Query() query: ListInterestsQueryDto,
+  ): Promise<PendingInterestListResponseDto> {
+    return this.matchingService.listReceivedInterests(userId, query);
+  }
+
+  @Get('interests/sent')
+  @ApiOperation({ summary: 'Lista intereses pendientes enviados' })
+  listSentInterests(
+    @CurrentUserId() userId: string,
+    @Query() query: ListInterestsQueryDto,
+  ): Promise<PendingInterestListResponseDto> {
+    return this.matchingService.listSentInterests(userId, query);
   }
 
   @Delete('interests/:targetUserId')
