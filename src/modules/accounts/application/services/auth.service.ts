@@ -475,6 +475,7 @@ export class AuthService {
     }
     user.activeMode = mode;
     await this.users.save(user);
+    await this.profiles.recalculateProfileCompleteness(userId);
     return this.toPublicUser(user);
   }
 
@@ -486,6 +487,7 @@ export class AuthService {
     if (!user.landlordEnabledAt) user.landlordEnabledAt = new Date();
     user.activeMode = 'landlord';
     await this.users.save(user);
+    await this.profiles.recalculateProfileCompleteness(userId);
     return this.toPublicUser(user);
   }
 

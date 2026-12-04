@@ -164,6 +164,7 @@ export class ProfilesService {
       throw new NotFoundException('Profile not found');
     }
 
+    const documentValidationValid = await this.invalidateExpiredDocumentValidation(profile);
     const [
       lifestyle,
       roommatePreferences,
@@ -199,6 +200,7 @@ export class ProfilesService {
       cityId: profile.cityId,
       city: city ? toCitySummary(city) : null,
       completenessPct: profile.completenessPct,
+      documentValidationValid,
       lifestyle: lifestyle ? toLifestyleResponse(lifestyle) : null,
       roommatePreferences: roommatePreferences
         ? toRoommatePreferencesResponse(roommatePreferences)
@@ -264,6 +266,11 @@ export class ProfilesService {
           patch.cityId,
           manager,
         );
+      }
+
+      if (this.relevantPersonalDataChanged(profile, patch)) {
+        profile.documentValidationStatus = 'not_validated';
+        profile.documentValidationExpiresOn = null;
       }
 
       repository.merge(profile, patch);
@@ -566,6 +573,36 @@ export class ProfilesService {
     return this.completenessService.calculate(input);
   }
 
+  private relevantPersonalDataChanged(
+    profile: Profile,
+    patch: Partial<Profile>,
+  ): boolean {
+    return (
+      (patch.firstName !== undefined && patch.firstName !== profile.firstName) ||
+      (patch.lastName !== undefined && patch.lastName !== profile.lastName) ||
+      (patch.birthDate !== undefined && patch.birthDate !== profile.birthDate)
+    );
+  }
+
+  private async invalidateExpiredDocumentValidation(
+    profile: Profile,
+  ): Promise<boolean> {
+    if (
+      profile.documentValidationStatus !== 'valid' ||
+      !profile.documentValidationExpiresOn
+    ) {
+      return false;
+    }
+    const today = new Date().toISOString().slice(0, 10);
+    if (profile.documentValidationExpiresOn >= today) {
+      return true;
+    }
+    profile.documentValidationStatus = 'not_validated';
+    profile.documentValidationExpiresOn = null;
+    await this.profileRepository.save(profile);
+    return false;
+  }
+
   private buildProfilePatch(dto: UpdateProfileDto): Partial<Profile> {
     const patch: Partial<Profile> = {};
 
@@ -857,6 +894,7 @@ export class ProfilesService {
     manager: EntityManager,
   ): Promise<ProfileCompletenessInput> {
     const [
+      user,
       profile,
       lifestyle,
       roommatePreferences,
@@ -864,6 +902,7 @@ export class ProfilesService {
       preferredZonesCount,
       preferredAmenitiesCount,
     ] = await Promise.all([
+      manager.getRepository(User).findOneBy({ id: userId }),
       manager.getRepository(Profile).findOneBy({ userId }),
       manager.getRepository(LifestyleProfile).findOneBy({ userId }),
       manager.getRepository(RoommatePreference).findOneBy({ userId }),
@@ -872,11 +911,12 @@ export class ProfilesService {
       manager.getRepository(HousingPreferenceAmenity).countBy({ userId }),
     ]);
 
-    if (!profile) {
+    if (!profile || !user) {
       throw new NotFoundException('Profile not found');
     }
 
     return {
+      activeMode: user.activeMode,
       profile,
       lifestyle,
       roommatePreferences,
@@ -898,6 +938,12 @@ export class ProfilesService {
       .update({ userId }, { completenessPct: result.completenessPct });
 
     return result.completenessPct;
+  }
+
+  async recalculateProfileCompleteness(userId: string): Promise<number> {
+    return this.dataSource.transaction((manager) =>
+      this.recalculateCompleteness(userId, manager),
+    );
   }
 
   private async loadCity(cityId: string | null): Promise<City | null> {

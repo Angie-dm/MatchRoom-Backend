@@ -78,7 +78,7 @@ function toNodeEnvironment(config: Record<string, unknown>): NodeEnvironment {
   return value as NodeEnvironment;
 }
 
-function optional(config: Record<string, unknown>, name: keyof Environment): string | null {
+function optional(config: Record<string, unknown>, name: keyof Environment | 'SMTP_PASS'): string | null {
   const value = config[name];
   return typeof value === 'string' && value.trim() !== '' ? value.trim() : null;
 }
@@ -213,7 +213,9 @@ export function validateEnvironment(
     SMTP_PORT: toOptionalPort(config, 'SMTP_PORT', null),
     SMTP_SECURE: toOptionalBoolean(config, 'SMTP_SECURE', false),
     SMTP_USER: optional(config, 'SMTP_USER'),
-    SMTP_PASSWORD: optional(config, 'SMTP_PASSWORD'),
+    // Brevo documents its SMTP secret as SMTP_PASS. Keep SMTP_PASSWORD for
+    // existing deployments, but prefer the explicit Brevo-compatible name.
+    SMTP_PASSWORD: optional(config, 'SMTP_PASS') ?? optional(config, 'SMTP_PASSWORD'),
     FIREBASE_PROJECT_ID: optional(config, 'FIREBASE_PROJECT_ID'),
   };
 }

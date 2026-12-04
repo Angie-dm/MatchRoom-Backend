@@ -13,6 +13,7 @@ import {
 const service = new ProfileCompletenessService();
 
 const emptyInput = (): ProfileCompletenessInput => ({
+  activeMode: 'seeker',
   profile: {
     firstName: null,
     lastName: null,
@@ -31,6 +32,7 @@ const emptyInput = (): ProfileCompletenessInput => ({
 });
 
 const completeInput = (): ProfileCompletenessInput => ({
+  activeMode: 'seeker',
   profile: {
     firstName: 'Ana',
     lastName: 'Pérez',
@@ -66,6 +68,16 @@ const completeInput = (): ProfileCompletenessInput => ({
 });
 
 describe('ProfileCompletenessService', () => {
+  it('uses only personal onboarding fields for a landlord', () => {
+    const input = emptyInput();
+    input.activeMode = 'landlord';
+    input.profile!.firstName = 'Ana';
+    input.profile!.lastName = 'Pérez';
+    input.profile!.birthDate = '1997-03-14';
+    input.profile!.occupation = 'Diseñadora';
+    expect(service.calculate(input)).toMatchObject({ completenessPct: 100, missingFields: [] });
+  });
+
   it('returns 0 and every missing field for an empty profile', () => {
     const result = service.calculate(emptyInput());
 

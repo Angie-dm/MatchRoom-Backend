@@ -559,6 +559,7 @@ export class PublicProfilesService {
   private async buildPublicProfiles(
     profiles: Profile[],
   ): Promise<PublicProfileResponseDto[]> {
+    await this.clearExpiredDocumentValidations();
     if (profiles.length === 0) {
       return [];
     }
@@ -705,6 +706,7 @@ export class PublicProfilesService {
         lookingFor: profile.lookingFor,
         city: city ? toCitySummary(city) : null,
         completenessPct: profile.completenessPct,
+        documentValidationValid: this.hasCurrentDocumentValidation(profile),
         lifestyle:
           seeksRoommate && lifestyle
             ? toLifestyleResponse(lifestyle)
@@ -737,6 +739,25 @@ export class PublicProfilesService {
     return this.dataSource
       .getRepository(City)
       .find({ where: { id: In(cityIds) } });
+  }
+
+  private hasCurrentDocumentValidation(profile: Profile): boolean {
+    const today = new Date().toISOString().slice(0, 10);
+    return profile.documentValidationStatus === 'valid'
+      && profile.documentValidationExpiresOn !== null
+      && profile.documentValidationExpiresOn >= today;
+  }
+
+  private async clearExpiredDocumentValidations(): Promise<void> {
+    await this.dataSource.getRepository(Profile)
+      .createQueryBuilder()
+      .update(Profile)
+      .set({
+        documentValidationStatus: 'not_validated',
+        documentValidationExpiresOn: null,
+      })
+      .where(`document_validation_status = 'valid' AND document_validation_expires_on < CURRENT_DATE`)
+      .execute();
   }
 
   private async findZones(zoneIds: string[]): Promise<Zone[]> {

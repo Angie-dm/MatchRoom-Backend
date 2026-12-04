@@ -1,10 +1,6 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import {
-  IdentityVerification,
-  PrivacyRequest,
-  PrivacySetting,
-} from './domain/entities/index.js';
+import { PrivacyRequest, PrivacySetting } from './domain/entities/index.js';
 import { PrivacySettingsController } from './presentation/controllers/privacy-settings.controller.js';
 import { PrivacySettingsService } from './application/services/privacy-settings.service.js';
 import { AccountsModule } from '../accounts/accounts.module.js';
@@ -22,7 +18,6 @@ import { IdentityAnalysisController } from './presentation/controllers/identity-
     TypeOrmModule.forFeature([
       PrivacySetting,
       PrivacyRequest,
-      IdentityVerification,
       Profile,
     ]),
   ],

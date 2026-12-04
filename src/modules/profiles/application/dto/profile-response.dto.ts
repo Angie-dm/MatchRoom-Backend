@@ -199,6 +199,11 @@ export class OwnProfileResponseDto {
   @ApiProperty({ minimum: 0, maximum: 100 })
   completenessPct: number;
 
+  @ApiProperty({
+    description: 'Indica que la comprobación documental OCR vigente fue satisfactoria.',
+  })
+  documentValidationValid: boolean;
+
   @ApiProperty({ type: LifestyleResponseDto, nullable: true })
   lifestyle: LifestyleResponseDto | null;
 

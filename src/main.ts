@@ -28,6 +28,9 @@ async function bootstrap() {
     credentials: true,
     methods: ['GET', 'HEAD', 'PUT', 'PATCH', 'POST', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With',  'X-FCM-Token'],
+    // The frontend needs this value to show the real wait time after a 429.
+    // Without exposing it, browsers hide Retry-After from cross-origin fetches.
+    exposedHeaders: ['Retry-After'],
   });
   app.enableShutdownHooks();
 

@@ -9,6 +9,7 @@ import {
 } from 'typeorm';
 
 export type LookingFor = 'roommate' | 'housing' | 'both';
+export type DocumentValidationStatus = 'not_validated' | 'valid';
 
 @Entity('profiles')
 @Check('chk_profiles_looking_for', `looking_for IN ('roommate','housing','both')`)
@@ -30,6 +31,12 @@ export class Profile {
 
   @Column({ type: 'date', nullable: true })
   birthDate: string | null;
+
+  @Column({ type: 'text', default: 'not_validated' })
+  documentValidationStatus: DocumentValidationStatus;
+
+  @Column({ type: 'date', nullable: true })
+  documentValidationExpiresOn: string | null;
 
   @Column({ type: 'text', nullable: true })
   gender: string | null;

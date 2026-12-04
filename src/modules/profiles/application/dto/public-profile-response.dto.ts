@@ -61,6 +61,11 @@ export class PublicProfileResponseDto {
   completenessPct: number;
 
   @ApiProperty({
+    description: 'Sólo expone el estado público de validación documental vigente.',
+  })
+  documentValidationValid: boolean;
+
+  @ApiProperty({
     type: LifestyleResponseDto,
     nullable: true,
     description:

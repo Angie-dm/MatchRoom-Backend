@@ -58,6 +58,7 @@ function serviceWith(options: {
     createEmpty: vi.fn(),
     getOwnProfile: vi.fn().mockResolvedValue({ firstName: null, lastName: null }),
     updateProfile: vi.fn(),
+    recalculateProfileCompleteness: vi.fn(),
   };
   const mail = options.mail ?? {
     sendVerificationEmail: vi.fn(),

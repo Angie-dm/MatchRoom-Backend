@@ -347,6 +347,7 @@ async function seedUser(
   });
 
   const { completenessPct } = completenessService.calculate({
+    activeMode: user.activeMode,
     profile: savedProfile,
     lifestyle: savedLifestyle,
     roommatePreferences: savedRoommate,

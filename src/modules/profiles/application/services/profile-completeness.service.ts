@@ -15,6 +15,7 @@ export type CompletenessSection =
   | 'amenities';
 
 export interface ProfileCompletenessInput {
+  activeMode: 'seeker' | 'landlord';
   profile: Profile | null;
   lifestyle: LifestyleProfile | null;
   roommatePreferences: RoommatePreference | null;
@@ -183,6 +184,9 @@ const ROOMMATE_FIELDS: FieldRule<RoommatePreference>[] = [
 @Injectable()
 export class ProfileCompletenessService {
   calculate(input: ProfileCompletenessInput): ProfileCompletenessResult {
+    if (input.activeMode === 'landlord') {
+      return this.calculateLandlord(input.profile);
+    }
     const missingFields: MissingProfileField[] = [];
     let completenessPct = 0;
 
@@ -285,5 +289,22 @@ export class ProfileCompletenessService {
       completenessPct: Math.min(100, Math.max(0, completenessPct)),
       missingFields,
     };
+  }
+
+  private calculateLandlord(profile: Profile | null): ProfileCompletenessResult {
+    const fields = PERSONAL_FIELDS.filter((field) =>
+      ['firstName', 'lastName', 'birthDate', 'occupation'].includes(field.field),
+    );
+    const missingFields: MissingProfileField[] = [];
+    const weight = 100 / fields.length;
+    let completenessPct = 0;
+    for (const field of fields) {
+      if (field.isComplete(profile)) {
+        completenessPct += weight;
+      } else {
+        missingFields.push({ section: 'personal', field: field.field, label: field.label });
+      }
+    }
+    return { completenessPct: Math.round(completenessPct), missingFields };
   }
 }

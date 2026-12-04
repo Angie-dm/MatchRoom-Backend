@@ -19,6 +19,7 @@
 .env
 .env.*
 !.env.example
+backups/
 
 # Logs
 logs
