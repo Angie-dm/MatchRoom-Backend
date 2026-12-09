@@ -48,6 +48,10 @@ describe('validateEnvironment', () => {
       SMTP_USER: null,
       SMTP_PASSWORD: null,
       FIREBASE_PROJECT_ID: null,
+      DIDIT_API_KEY: null,
+      DIDIT_WORKFLOW_ID: null,
+      DIDIT_API_URL: 'https://verification.didit.me',
+      DIDIT_MODE: 'sandbox',
     });
   });
 

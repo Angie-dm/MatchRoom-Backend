@@ -168,6 +168,7 @@ describe('AuthService', () => {
       activeMode: 'seeker',
         landlordEnabled: false,
       emailVerified: false,
+      identityVerified: false,
       firstName: 'Ana',
       lastName: 'López',
     });

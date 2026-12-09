@@ -572,6 +572,8 @@ export class AuthService {
       activeMode: user.activeMode,
       landlordEnabled: Boolean(user.landlordEnabledAt),
       emailVerified: Boolean(user.emailVerifiedAt),
+      identityVerified:
+        user.identityStatus === 'verified' && Boolean(user.identityVerifiedAt),
       firstName: profile.firstName,
       lastName: profile.lastName,
     };

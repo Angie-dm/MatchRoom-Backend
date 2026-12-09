@@ -74,7 +74,7 @@ export class ChatService {
     propertyId: string,
     userId: string,
   ): Promise<ConversationDetailDto> {
-    await this.assertVerifiedIdentity(userId);
+    await this.assertVerifiedEmail(userId);
 
     const property = await this.query.getRentalProperty(propertyId);
 
@@ -193,7 +193,7 @@ export class ChatService {
     conversationId: string,
     input: SendMessageDto,
   ): Promise<ChatMessageDto> {
-    await this.assertVerifiedIdentity(userId);
+    await this.assertVerifiedEmail(userId);
 
     const conversation = await this.query.assertParticipant(
       userId,
@@ -482,17 +482,17 @@ export class ChatService {
 
   /**
    * Starting rental contact and sending messages require an active account
-   * with verified email and identity (SCHEMA.md 12.3).
+   * with a verified email. Identity verification is intentionally reserved
+   * for property publication and remains enforced by PropertiesService.
    */
-  private async assertVerifiedIdentity(userId: string): Promise<void> {
+  private async assertVerifiedEmail(userId: string): Promise<void> {
     const rows = await this.dataSource.query<
       Array<{
         status: string;
-        identity_status: string;
         email_verified_at: Date | string | null;
       }>
     >(
-      `SELECT status, identity_status, email_verified_at FROM users WHERE id = $1`,
+      `SELECT status, email_verified_at FROM users WHERE id = $1`,
       [userId],
     );
 
@@ -500,11 +500,10 @@ export class ChatService {
     if (
       !user ||
       user.status !== 'active' ||
-      user.identity_status !== 'verified' ||
       !user.email_verified_at
     ) {
       throw new ForbiddenException(
-        'An active account with verified email and identity is required',
+        'An active account with a verified email is required',
       );
     }
   }

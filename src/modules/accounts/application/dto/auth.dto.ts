@@ -112,6 +112,8 @@ export class PublicUserDto {
   activeMode: 'seeker' | 'landlord';
   landlordEnabled: boolean;
   emailVerified: boolean;
+  /** Official identity verification only; it is independent from email. */
+  identityVerified: boolean;
   firstName: string | null;
   lastName: string | null;
 }

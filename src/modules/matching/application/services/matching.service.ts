@@ -665,11 +665,10 @@ export class MatchingService {
     const rows = await this.dataSource.query<
       Array<{
         status: string;
-        identity_status: string;
         email_verified_at: Date | null;
       }>
     >(
-      `SELECT status, identity_status, email_verified_at
+      `SELECT status, email_verified_at
        FROM users WHERE id = $1`,
       [userId],
     );
@@ -678,11 +677,10 @@ export class MatchingService {
     if (
       !user ||
       user.status !== 'active' ||
-      user.identity_status !== 'verified' ||
       !user.email_verified_at
     ) {
       throw new ForbiddenException(
-        'An active account with verified email and identity is required',
+        'An active account with a verified email is required',
       );
     }
   }

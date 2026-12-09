@@ -42,3 +42,33 @@ describe('MatchingService.getRoommate', () => {
     expect(profiles.getPublicProfileForInterest).not.toHaveBeenCalled();
   });
 });
+
+describe('MatchingService verification requirement', () => {
+  it('allows a verified-email account without identity verification to show interest', async () => {
+    const dataSource = {
+      query: vi.fn().mockResolvedValue([
+        { status: 'active', email_verified_at: new Date() },
+      ]),
+    };
+    const service = new MatchingService(dataSource as never, {} as never, {} as never);
+
+    await expect((service as any).assertVerifiedUser(requesterId)).resolves.toBeUndefined();
+    expect(dataSource.query).toHaveBeenCalledWith(
+      expect.stringContaining('SELECT status, email_verified_at'),
+      [requesterId],
+    );
+  });
+
+  it('rejects an account whose email is not verified', async () => {
+    const dataSource = {
+      query: vi.fn().mockResolvedValue([
+        { status: 'active', email_verified_at: null },
+      ]),
+    };
+    const service = new MatchingService(dataSource as never, {} as never, {} as never);
+
+    await expect((service as any).assertVerifiedUser(requesterId)).rejects.toThrow(
+      'An active account with a verified email is required',
+    );
+  });
+});

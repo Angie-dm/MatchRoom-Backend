@@ -66,6 +66,17 @@ export class PublicProfileResponseDto {
   documentValidationValid: boolean;
 
   @ApiProperty({
+    description: 'Estado público de confirmación del correo electrónico.',
+  })
+  emailVerified: boolean;
+
+  @ApiProperty({
+    description:
+      'Estado público de verificación oficial de identidad. No expone documentos ni datos de identidad.',
+  })
+  identityVerified: boolean;
+
+  @ApiProperty({
     type: LifestyleResponseDto,
     nullable: true,
     description:

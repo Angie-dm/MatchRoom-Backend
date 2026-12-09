@@ -573,6 +573,7 @@ export class PublicProfilesService {
       housingRows,
       zoneLinks,
       amenityLinks,
+      users,
     ] = await Promise.all([
       this.dataSource
         .getRepository(PrivacySetting)
@@ -592,6 +593,10 @@ export class PublicProfilesService {
       this.dataSource
         .getRepository(HousingPreferenceAmenity)
         .find({ where: { userId: In(userIds) } }),
+      this.dataSource.getRepository(User).find({
+        where: { id: In(userIds) },
+        select: ['id', 'emailVerifiedAt', 'identityStatus', 'identityVerifiedAt'],
+      }),
     ]);
 
     const cityIds = [
@@ -632,6 +637,7 @@ export class PublicProfilesService {
     const housingByUser = new Map(
       housingRows.map((row) => [row.userId, row]),
     );
+    const usersById = new Map(users.map((user) => [user.id, user]));
     const cityById = new Map(cities.map((city) => [city.id, city]));
     const zoneById = new Map(zones.map((zone) => [zone.id, zone]));
     const amenityById = new Map(
@@ -672,6 +678,7 @@ export class PublicProfilesService {
       const lifestyle = lifestyleByUser.get(profile.userId) ?? null;
       const roommate = roommateByUser.get(profile.userId) ?? null;
       const housing = housingByUser.get(profile.userId) ?? null;
+      const profileUser = usersById.get(profile.userId);
       const city = profile.cityId
         ? cityById.get(profile.cityId) ?? null
         : null;
@@ -707,6 +714,10 @@ export class PublicProfilesService {
         city: city ? toCitySummary(city) : null,
         completenessPct: profile.completenessPct,
         documentValidationValid: this.hasCurrentDocumentValidation(profile),
+        emailVerified: Boolean(profileUser?.emailVerifiedAt),
+        identityVerified:
+          profileUser?.identityStatus === 'verified' &&
+          Boolean(profileUser.identityVerifiedAt),
         lifestyle:
           seeksRoommate && lifestyle
             ? toLifestyleResponse(lifestyle)

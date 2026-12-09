@@ -33,6 +33,10 @@ export interface Environment {
   SMTP_USER: string | null;
   SMTP_PASSWORD: string | null;
   FIREBASE_PROJECT_ID: string | null;
+  DIDIT_API_KEY: string | null;
+  DIDIT_WORKFLOW_ID: string | null;
+  DIDIT_API_URL: string;
+  DIDIT_MODE: 'sandbox' | 'live';
 }
 
 function required(
@@ -177,6 +181,20 @@ function toPositiveInteger(config: Record<string, unknown>, name: 'SESSION_TTL_H
   return value;
 }
 
+function toDiditMode(config: Record<string, unknown>): 'sandbox' | 'live' {
+  const value = (optional(config, 'DIDIT_MODE') ?? 'sandbox').toLowerCase();
+  if (value !== 'sandbox' && value !== 'live') throw new Error('DIDIT_MODE must be sandbox or live');
+  return value;
+}
+
+function toDiditApiUrl(config: Record<string, unknown>): string {
+  const value = optional(config, 'DIDIT_API_URL') ?? 'https://verification.didit.me';
+  let parsed: URL;
+  try { parsed = new URL(value); } catch { throw new Error('DIDIT_API_URL must be a valid absolute URL'); }
+  if (parsed.protocol !== 'https:') throw new Error('DIDIT_API_URL must use HTTPS');
+  return parsed.origin;
+}
+
 /**
  * Validates and types the raw environment. It fails fast so the application
  * never starts with a partial or invalid configuration.
@@ -217,5 +235,9 @@ export function validateEnvironment(
     // existing deployments, but prefer the explicit Brevo-compatible name.
     SMTP_PASSWORD: optional(config, 'SMTP_PASS') ?? optional(config, 'SMTP_PASSWORD'),
     FIREBASE_PROJECT_ID: optional(config, 'FIREBASE_PROJECT_ID'),
+    DIDIT_API_KEY: optional(config, 'DIDIT_API_KEY'),
+    DIDIT_WORKFLOW_ID: optional(config, 'DIDIT_WORKFLOW_ID'),
+    DIDIT_API_URL: toDiditApiUrl(config),
+    DIDIT_MODE: toDiditMode(config),
   };
 }
