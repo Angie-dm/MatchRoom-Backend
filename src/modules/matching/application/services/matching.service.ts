@@ -19,6 +19,7 @@ import {
   PublicProfileResponseDto,
 } from '../../../profiles/application/dto/public-profile-response.dto.js';
 import { PublicProfilesService } from '../../../profiles/application/services/public-profiles.service.js';
+import { MediaAssetsService } from '../../../media/application/services/media-assets.service.js';
 import type {
   CreateInterestDto,
   InterestResponseDto,
@@ -82,6 +83,7 @@ export class MatchingService {
   constructor(
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly profiles: PublicProfilesService,
+    private readonly mediaAssets: MediaAssetsService,
     private readonly chat: ChatService,
     private readonly notifications: NotificationsService,
   ) {}
@@ -371,8 +373,11 @@ export class MatchingService {
     const page = hasMore ? rows.slice(0, query.limit) : rows;
     const last = page.at(-1);
 
+    const photoUrls = await this.mediaAssets.getApprovedProfilePhotoUrls(
+      page.map((row) => row.photo_asset_id).filter((id): id is string => id !== null),
+    );
     return {
-      data: page.map((row) => this.toMatchDto(row)),
+      data: page.map((row) => this.toMatchDto(row, photoUrls)),
       nextCursor:
         hasMore && last
           ? encodeCursor({ m: last.matched_at.toISOString(), i: last.id })
@@ -386,7 +391,10 @@ export class MatchingService {
       throw new NotFoundException('Match not found');
     }
     this.assertParticipant(userId, row);
-    return this.toMatchDto(row);
+    const photoUrls = await this.mediaAssets.getApprovedProfilePhotoUrls(
+      row.photo_asset_id ? [row.photo_asset_id] : [],
+    );
+    return this.toMatchDto(row, photoUrls);
   }
 
   async unmatch(userId: string, matchId: string): Promise<MatchResponseDto> {
@@ -612,7 +620,7 @@ export class MatchingService {
     }
   }
 
-  private toMatchDto(row: MatchRow): MatchResponseDto {
+  private toMatchDto(row: MatchRow, photoUrls: Map<string, string>): MatchResponseDto {
     return {
       id: row.id,
       status: row.status,
@@ -623,6 +631,7 @@ export class MatchingService {
         firstName: row.first_name,
         lastName: row.last_name,
         photoAssetId: row.photo_asset_id,
+        photoViewUrl: row.photo_asset_id ? photoUrls.get(row.photo_asset_id) ?? null : null,
       },
       conversationId: row.conversation_id,
     };

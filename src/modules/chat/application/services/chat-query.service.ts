@@ -6,6 +6,7 @@ import {
 import { InjectDataSource } from '@nestjs/typeorm';
 import { isUUID } from 'class-validator';
 import { DataSource } from 'typeorm';
+import { MediaAssetsService } from '../../../media/application/services/media-assets.service.js';
 import { decodeCursor, encodeCursor } from '../../../../common/pagination/cursor.js';
 import {
   Conversation,
@@ -80,7 +81,10 @@ interface ParticipantRow {
 
 @Injectable()
 export class ChatQueryService {
-  constructor(@InjectDataSource() private readonly dataSource: DataSource) {}
+  constructor(
+    @InjectDataSource() private readonly dataSource: DataSource,
+    private readonly mediaAssetsService: MediaAssetsService,
+  ) {}
 
   async listConversations(
     userId: string,
@@ -102,7 +106,7 @@ export class ChatQueryService {
           op.user_id::text AS other_user_id,
           pr.first_name,
           pr.last_name,
-          pr.photo_asset_id::text AS photo_asset_id,
+          CASE WHEN COALESCE(ps.show_photo, true) THEN pr.photo_asset_id::text ELSE NULL END AS photo_asset_id,
           (
             SELECT count(*)::int
             FROM messages m
@@ -116,6 +120,7 @@ export class ChatQueryService {
         LEFT JOIN conversation_participants op
           ON op.conversation_id = cv.id AND op.user_id <> $1
         LEFT JOIN profiles pr ON pr.user_id = op.user_id
+        LEFT JOIN privacy_settings ps ON ps.user_id = op.user_id
         WHERE ($2::text IS NULL OR cv.kind = $2)
           AND (
             $3::timestamptz IS NULL
@@ -168,7 +173,7 @@ export class ChatQueryService {
           op.user_id::text AS other_user_id,
           pr.first_name,
           pr.last_name,
-          pr.photo_asset_id::text AS photo_asset_id,
+          CASE WHEN COALESCE(ps.show_photo, true) THEN pr.photo_asset_id::text ELSE NULL END AS photo_asset_id,
           (
             SELECT count(*)::int
             FROM messages m
@@ -182,6 +187,7 @@ export class ChatQueryService {
         LEFT JOIN conversation_participants op
           ON op.conversation_id = cv.id AND op.user_id <> $1
         LEFT JOIN profiles pr ON pr.user_id = op.user_id
+        LEFT JOIN privacy_settings ps ON ps.user_id = op.user_id
         WHERE cv.id = $2
       `,
       [userId, conversationId],
@@ -300,20 +306,25 @@ export class ChatQueryService {
           cp.user_id::text AS user_id,
           pr.first_name,
           pr.last_name,
-          pr.photo_asset_id::text AS photo_asset_id
+          CASE WHEN COALESCE(ps.show_photo, true) THEN pr.photo_asset_id::text ELSE NULL END AS photo_asset_id
         FROM conversation_participants cp
         LEFT JOIN profiles pr ON pr.user_id = cp.user_id
+        LEFT JOIN privacy_settings ps ON ps.user_id = cp.user_id
         WHERE cp.conversation_id = $1
         ORDER BY cp.joined_at ASC, cp.user_id ASC
       `,
       [conversationId],
     );
 
+    const photoUrls = await this.mediaAssetsService.getApprovedProfilePhotoUrls(
+      rows.map((row) => row.photo_asset_id).filter((id): id is string => id !== null),
+    );
     return rows.map((row) => ({
       userId: row.user_id,
       firstName: row.first_name,
       lastName: row.last_name,
       photoAssetId: row.photo_asset_id,
+      photoViewUrl: row.photo_asset_id ? photoUrls.get(row.photo_asset_id) ?? null : null,
     }));
   }
 
@@ -436,6 +447,9 @@ export class ChatQueryService {
     );
     const matchById = new Map(matches.map((match) => [match.id, match]));
 
+    const photoUrls = await this.mediaAssetsService.getApprovedProfilePhotoUrls(
+      rows.map((row) => row.photo_asset_id).filter((id): id is string => id !== null),
+    );
     return rows.map((row) => {
       const lastMessage = lastMessageByConversation.get(row.id);
 
@@ -452,6 +466,7 @@ export class ChatQueryService {
               firstName: row.first_name,
               lastName: row.last_name,
               photoAssetId: row.photo_asset_id,
+              photoViewUrl: row.photo_asset_id ? photoUrls.get(row.photo_asset_id) ?? null : null,
             }
           : null,
         lastMessage: lastMessage

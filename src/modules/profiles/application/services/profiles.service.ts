@@ -196,6 +196,9 @@ export class ProfilesService {
       occupation: profile.occupation,
       contactPhone: profile.contactPhone,
       photoAssetId: profile.photoAssetId,
+      // The owner's pending photo is resolved through the authenticated media
+      // endpoint; public projections expose URLs only after approval.
+      photoViewUrl: null,
       lookingFor: profile.lookingFor,
       cityId: profile.cityId,
       city: city ? toCitySummary(city) : null,

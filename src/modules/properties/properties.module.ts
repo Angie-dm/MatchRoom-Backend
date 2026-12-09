@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AccountsModule } from '../accounts/accounts.module.js';
+import { MediaModule } from '../media/media.module.js';
 import {
   FavoriteProperty,
   Property,
@@ -22,6 +23,7 @@ import { PropertyFavoritesController } from './presentation/controllers/property
 @Module({
   imports: [
     AccountsModule,
+    MediaModule,
     TypeOrmModule.forFeature([
       Property,
       PropertyPhoto,

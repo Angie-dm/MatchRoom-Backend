@@ -10,6 +10,7 @@ import {
   ConversationParticipant,
 } from '../../../chat/domain/entities/index.js';
 import { Profile } from '../../../profiles/domain/entities/index.js';
+import { MediaAssetsService } from '../../../media/application/services/media-assets.service.js';
 import {
   FavoriteProperty,
   Property,
@@ -135,7 +136,10 @@ export interface AmenitySnapshot {
 
 @Injectable()
 export class PropertyQueryService {
-  constructor(@InjectDataSource() private readonly dataSource: DataSource) {}
+  constructor(
+    @InjectDataSource() private readonly dataSource: DataSource,
+    private readonly mediaAssetsService: MediaAssetsService,
+  ) {}
 
   async search(
     filters: SearchPropertiesQueryDto,
@@ -156,7 +160,7 @@ export class PropertyQueryService {
     );
 
     return {
-      data: page.map((row) => this.toSummaryDto(row)),
+      data: await this.toSummaryDtos(page),
       nextCursor,
     };
   }
@@ -231,7 +235,7 @@ export class PropertyQueryService {
     const nextCursor = this.nextNewestCursor(rows, limit);
 
     return {
-      data: page.map((row) => this.toSummaryDto(row)),
+      data: await this.toOwnedSummaryDtos(page, landlordId),
       nextCursor,
     };
   }
@@ -275,7 +279,7 @@ export class PropertyQueryService {
         : null;
 
     return {
-      data: page.map((row) => this.toFavoriteDto(row)),
+      data: await this.toFavoriteDtos(page),
       nextCursor,
     };
   }
@@ -676,7 +680,28 @@ export class PropertyQueryService {
     });
   }
 
-  private toSummaryDto(row: PropertyRow): PropertySummaryDto {
+  private async toSummaryDtos(rows: PropertyRow[]): Promise<PropertySummaryDto[]> {
+    const photosByProperty = await this.mediaAssetsService.getApprovedPropertyPhotos(
+      rows.map((row) => row.id),
+    );
+    return rows.map((row) => this.toSummaryDto(row, photosByProperty.get(row.id) ?? []));
+  }
+
+  private async toOwnedSummaryDtos(
+    rows: PropertyRow[],
+    userId: string,
+  ): Promise<PropertySummaryDto[]> {
+    const photosByProperty = await this.mediaAssetsService.getOwnPropertyPhotos(
+      userId,
+      rows.map((row) => row.id),
+    );
+    return rows.map((row) => this.toSummaryDto(row, photosByProperty.get(row.id) ?? []));
+  }
+
+  private toSummaryDto(
+    row: PropertyRow,
+    photos: Array<{ id: string; position: number; isCover: boolean; viewUrl: string }> = [],
+  ): PropertySummaryDto {
     const dto = new PropertySummaryDto();
     dto.id = row.id;
     dto.landlordId = row.landlordId;
@@ -708,15 +733,17 @@ export class PropertyQueryService {
     dto.amenities = this.parseAmenities(row.amenities).map((amenity) =>
       this.toAmenityDto(amenity),
     );
+    dto.photos = photos;
     return dto;
   }
 
-  private toDetailDto(
+  private async toDetailDto(
     row: PropertyRow,
     includeExactLocation: boolean,
-  ): PropertyDetailDto {
+  ): Promise<PropertyDetailDto> {
     const dto = new PropertyDetailDto();
-    Object.assign(dto, this.toSummaryDto(row));
+    const [summary] = await this.toSummaryDtos([row]);
+    Object.assign(dto, summary);
     dto.houseRules = row.houseRules ?? null;
     dto.rejectionReason = row.rejectionReason ?? null;
     dto.reviewedAt = this.toTimestamp(row.reviewedAt);
@@ -751,9 +778,19 @@ export class PropertyQueryService {
     return dto;
   }
 
-  private toFavoriteDto(row: PropertyRow): FavoritePropertyDto {
+  private async toFavoriteDtos(rows: PropertyRow[]): Promise<FavoritePropertyDto[]> {
+    const photosByProperty = await this.mediaAssetsService.getApprovedPropertyPhotos(
+      rows.map((row) => row.id),
+    );
+    return rows.map((row) => this.toFavoriteDto(row, photosByProperty.get(row.id) ?? []));
+  }
+
+  private toFavoriteDto(
+    row: PropertyRow,
+    photos: Array<{ id: string; position: number; isCover: boolean; viewUrl: string }>,
+  ): FavoritePropertyDto {
     const dto = new FavoritePropertyDto();
-    Object.assign(dto, this.toSummaryDto(row));
+    Object.assign(dto, this.toSummaryDto(row, photos));
     dto.favoritedAt =
       this.toTimestamp(row.favoritedAt) ?? new Date(0).toISOString();
     dto.isAvailable = row.status === 'active';

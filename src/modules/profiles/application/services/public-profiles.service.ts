@@ -15,6 +15,7 @@ import {
 } from '../../../catalog/domain/entities/index.js';
 import { Match } from '../../../matching/domain/entities/index.js';
 import { MediaAsset } from '../../../media/domain/entities/index.js';
+import { MediaAssetsService } from '../../../media/application/services/media-assets.service.js';
 import {
   PrivacySetting,
   type ProfileVisibility,
@@ -115,6 +116,7 @@ export class PublicProfilesService {
   constructor(
     @InjectDataSource()
     private readonly dataSource: DataSource,
+    private readonly mediaAssetsService: MediaAssetsService,
   ) {}
 
   async getPublicProfile(
@@ -646,6 +648,9 @@ export class PublicProfilesService {
     const approvedPhotoIds = new Set(
       approvedPhotos.map((asset) => asset.id),
     );
+    const photoUrls = await this.mediaAssetsService.getApprovedProfilePhotoUrls(
+      approvedPhotos.map((asset) => asset.id),
+    );
 
     const zonesByUser = new Map<string, Zone[]>();
     for (const link of zoneLinks) {
@@ -692,6 +697,12 @@ export class PublicProfilesService {
       const showsHousing =
         seeksHousing && privacy.showHousingPreferences;
 
+      const photoAssetId =
+        privacy.showPhoto &&
+        profile.photoAssetId &&
+        approvedPhotoIds.has(profile.photoAssetId)
+          ? profile.photoAssetId
+          : null;
       return {
         userId: profile.userId,
         firstName: profile.firstName,
@@ -704,12 +715,8 @@ export class PublicProfilesService {
         occupation: privacy.showOccupation
           ? profile.occupation
           : null,
-        photoAssetId:
-          privacy.showPhoto &&
-          profile.photoAssetId &&
-          approvedPhotoIds.has(profile.photoAssetId)
-            ? profile.photoAssetId
-            : null,
+        photoAssetId,
+        photoViewUrl: photoAssetId ? photoUrls.get(photoAssetId) ?? null : null,
         lookingFor: profile.lookingFor,
         city: city ? toCitySummary(city) : null,
         completenessPct: profile.completenessPct,

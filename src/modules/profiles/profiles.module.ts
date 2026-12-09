@@ -13,6 +13,7 @@ import {
 } from './domain/entities/index.js';
 import { ProfilesController } from './presentation/controllers/profiles.controller.js';
 import { AccountsModule } from '../accounts/accounts.module.js';
+import { MediaModule } from '../media/media.module.js';
 
 /**
  * Profiles bounded context: public profile plus lifestyle, roommate and
@@ -21,6 +22,7 @@ import { AccountsModule } from '../accounts/accounts.module.js';
 @Module({
   imports: [
     forwardRef(() => AccountsModule),
+    forwardRef(() => MediaModule),
     TypeOrmModule.forFeature([
       Profile,
       LifestyleProfile,

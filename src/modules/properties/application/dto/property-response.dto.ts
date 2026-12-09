@@ -17,6 +17,20 @@ export class PropertyAmenityDto {
   name: string;
 }
 
+export class PropertyPhotoDto {
+  @ApiProperty({ format: 'uuid' })
+  id: string;
+
+  @ApiProperty({ minimum: 1, maximum: 15 })
+  position: number;
+
+  @ApiProperty()
+  isCover: boolean;
+
+  @ApiProperty()
+  viewUrl: string;
+}
+
 export class PropertySummaryDto {
   @ApiProperty()
   id: string;
@@ -101,6 +115,9 @@ export class PropertySummaryDto {
 
   @ApiProperty({ type: () => [PropertyAmenityDto] })
   amenities: PropertyAmenityDto[];
+
+  @ApiProperty({ type: () => [PropertyPhotoDto] })
+  photos: PropertyPhotoDto[];
 }
 
 export class PropertyDetailDto extends PropertySummaryDto {

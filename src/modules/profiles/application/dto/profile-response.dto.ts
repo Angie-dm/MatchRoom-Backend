@@ -187,6 +187,9 @@ export class OwnProfileResponseDto {
   @ApiProperty({ format: 'uuid', nullable: true })
   photoAssetId: string | null;
 
+  @ApiProperty({ type: String, nullable: true })
+  photoViewUrl: string | null;
+
   @ApiProperty({ enum: ['roommate', 'housing', 'both'] })
   lookingFor: LookingFor;
 

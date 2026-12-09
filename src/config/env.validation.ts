@@ -33,6 +33,9 @@ export interface Environment {
   SMTP_USER: string | null;
   SMTP_PASSWORD: string | null;
   FIREBASE_PROJECT_ID: string | null;
+  CLOUDINARY_CLOUD_NAME: string | null;
+  CLOUDINARY_API_KEY: string | null;
+  CLOUDINARY_API_SECRET: string | null;
   DIDIT_API_KEY: string | null;
   DIDIT_WORKFLOW_ID: string | null;
   DIDIT_API_URL: string;
@@ -235,6 +238,9 @@ export function validateEnvironment(
     // existing deployments, but prefer the explicit Brevo-compatible name.
     SMTP_PASSWORD: optional(config, 'SMTP_PASS') ?? optional(config, 'SMTP_PASSWORD'),
     FIREBASE_PROJECT_ID: optional(config, 'FIREBASE_PROJECT_ID'),
+    CLOUDINARY_CLOUD_NAME: optional(config, 'CLOUDINARY_CLOUD_NAME'),
+    CLOUDINARY_API_KEY: optional(config, 'CLOUDINARY_API_KEY'),
+    CLOUDINARY_API_SECRET: optional(config, 'CLOUDINARY_API_SECRET'),
     DIDIT_API_KEY: optional(config, 'DIDIT_API_KEY'),
     DIDIT_WORKFLOW_ID: optional(config, 'DIDIT_WORKFLOW_ID'),
     DIDIT_API_URL: toDiditApiUrl(config),

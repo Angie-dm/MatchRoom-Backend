@@ -4,6 +4,7 @@ import { AccountsModule } from '../accounts/accounts.module.js';
 import { ChatModule } from '../chat/chat.module.js';
 import { ProfilesModule } from '../profiles/profiles.module.js';
 import { NotificationsModule } from '../notifications/notifications.module.js';
+import { MediaModule } from '../media/media.module.js';
 import { MatchingService } from './application/services/matching.service.js';
 import { Match, UserInterest } from './domain/entities/index.js';
 import { MatchingController } from './presentation/controllers/matching.controller.js';
@@ -18,6 +19,7 @@ import { MatchingController } from './presentation/controllers/matching.controll
     AccountsModule,
     ChatModule,
     NotificationsModule,
+    MediaModule,
     TypeOrmModule.forFeature([UserInterest, Match]),
   ],
   controllers: [MatchingController],

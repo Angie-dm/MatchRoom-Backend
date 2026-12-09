@@ -109,6 +109,9 @@ export class ChatUserSummaryDto {
 
   @ApiProperty({ format: 'uuid', nullable: true })
   photoAssetId: string | null;
+
+  @ApiProperty({ type: String, nullable: true })
+  photoViewUrl: string | null;
 }
 
 export class ChatPropertySummaryDto {
